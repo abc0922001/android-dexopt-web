@@ -616,12 +616,24 @@ export class AdbController {
       throw new Error(`編譯指令執行失敗: ${errMsg}`);
     }
 
-    // Auto-compile secondary DEX if optimizable items exist (Issue #9 Problem 2)
+    // Auto-compile secondary DEX if optimizable or upgradable items exist (Issue #9 Problem 2)
     const autoSecondary = options.autoSecondaryDex !== false;
-    if (autoSecondary && !splitTarget && !options.isSecondary && (options.appInfo?.hasOptimizableSecondaryDex || options.appInfo?.secondaryDexSummary?.optimizableCount > 0)) {
-      this.log('最佳化', `正在最佳化 [${packageName}] 之次要 DEX (--secondary-dex，模式: speed)...`);
+    const secList = options.appInfo?.secondaryDex || [];
+    const secFilter = filter === 'everything' ? 'everything' : 'speed';
+    const hasEligibleSecondaryDex =
+      options.appInfo?.hasOptimizableSecondaryDex ||
+      options.appInfo?.secondaryDexSummary?.optimizableCount > 0 ||
+      secList.some((s) => !s.isUnsupportedContext && !s.isRemoved && (force || s.status !== secFilter));
+    if (autoSecondary && !splitTarget && !options.isSecondary && hasEligibleSecondaryDex) {
+      this.log('最佳化', `正在最佳化 [${packageName}] 之次要 DEX (--secondary-dex，模式: ${secFilter})...`);
       const secSdk = (this._supportsArtService === false) ? 33 : sdk;
-      const secCmd = buildCompileCommand(packageName, { filter: 'speed', force, isSecondary: true, usePackageService: this._supportsArtService === false }, secSdk);
+      const secCmd = buildCompileCommand(packageName, {
+        filter: secFilter,
+        reason: compileReason,
+        force,
+        isSecondary: true,
+        usePackageService: this._supportsArtService === false,
+      }, secSdk);
       try {
         await this.exec(secCmd, { onOutput: options.onOutput });
       } catch (secErr) {
@@ -1177,12 +1189,18 @@ export class AdbController {
   async _mockCompilePackage(packageName, options = {}) {
     const filter = options.filter || options.mode || 'speed';
     const force = options.force !== false;
+    const secFilter = filter === 'everything' ? 'everything' : 'speed';
+    const secList = options.appInfo?.secondaryDex || [];
+    const hasEligibleSecondaryDex =
+      options.appInfo?.hasOptimizableSecondaryDex ||
+      options.appInfo?.secondaryDexSummary?.optimizableCount > 0 ||
+      secList.some((s) => !s.isUnsupportedContext && !s.isRemoved && (force || s.status !== secFilter));
     await new Promise((r) => setTimeout(r, 600));
 
     let output = `Compiling ${packageName} with filter=${filter}${options.reason ? ` reason=${options.reason}` : ''}${force ? ' -f' : ''}${options.clearProfile ? ' -c' : ''}${options.checkProf === false || options.checkProf === 'false' ? ' --check-prof false' : ''}${options.splitName ? ` --split ${options.splitName}` : ''} ...\nSuccess\n`;
 
-    if (options.autoSecondaryDex && (options.appInfo?.hasOptimizableSecondaryDex || options.appInfo?.secondaryDexSummary?.optimizableCount > 0)) {
-      output += `Compiling secondary dex for ${packageName} with mode=speed${force ? ' -f' : ''} --secondary-dex ...\nSuccess\n`;
+    if (options.autoSecondaryDex !== false && !options.splitName && !options.isSecondary && hasEligibleSecondaryDex) {
+      output += `Compiling secondary dex for ${packageName} with mode=${secFilter}${force ? ' -f' : ''} --secondary-dex ...\nSuccess\n`;
     }
     options.onOutput?.(output, false);
 
@@ -1198,9 +1216,9 @@ export class AdbController {
       reason: options.reason || 'cmdline',
       hasCode: true,
       splits,
-      secondaryDex: (options.appInfo?.secondaryDex || []).map((s) => ({
+      secondaryDex: secList.map((s) => ({
         ...s,
-        status: s.isUnsupportedContext || s.isRemoved ? s.status : 'speed',
+        status: s.isUnsupportedContext || s.isRemoved ? s.status : secFilter,
         isOptimizable: false,
       })),
       hasSecondaryDex: options.appInfo?.hasSecondaryDex || false,

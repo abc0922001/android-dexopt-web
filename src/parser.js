@@ -371,7 +371,7 @@ export function parseDumpsysPackageStream(text) {
         total: currentInfo.secondaryDex.length,
         optimizableCount: optimizable.length,
         restrictedCount: currentInfo.secondaryDex.filter((s) => s.isUnsupportedContext || s.isRemoved).length,
-        compiledCount: currentInfo.secondaryDex.filter((s) => s.status === 'speed' || s.status === 'speed-profile').length,
+        compiledCount: currentInfo.secondaryDex.filter((s) => s.status === 'speed' || s.status === 'speed-profile' || s.status === 'everything').length,
       };
     }
   };
@@ -532,7 +532,8 @@ export function parseDumpsysPackageStream(text) {
           currentSubItem.isOptimizable = !currentSubItem.isUnsupportedContext &&
                                          !currentSubItem.isRemoved &&
                                          currentSubItem.status !== 'speed' &&
-                                         currentSubItem.status !== 'speed-profile';
+                                         currentSubItem.status !== 'speed-profile' &&
+                                         currentSubItem.status !== 'everything';
         }
       } else if (currentSubItem && currentSubItem.type === 'split') {
         if (lineStatus) currentSubItem.status = lineStatus;

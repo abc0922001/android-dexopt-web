@@ -285,7 +285,7 @@ const queueManager = new AotQueueManager({
             `[${app.displayName}] 暫退回 verify，已為此 App 切換為 Optimize (speed)。`,
             'warning'
           );
-        } else if (item.mode === 'speed' && updated.status === 'speed') {
+        } else if ((item.mode === 'speed' && updated.status === 'speed') || (item.mode === 'everything' && updated.status === 'everything')) {
           delete app.overrideMode;
           showToast('最佳化成功', `已將 [${app.displayName}] 編譯為 ${updated.status}。`, 'info');
         } else {
@@ -812,7 +812,7 @@ function createAppCardHtml(app) {
 
   // High-contrast status badge styling compliant with WCAG AA (>= 4.5:1)
   let statusBadgeClass = 'border-slate-400 bg-slate-100 text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200';
-  if (app.status === 'speed' || app.status === 'speed-profile') {
+  if (app.status === 'speed' || app.status === 'speed-profile' || app.status === 'everything') {
     statusBadgeClass = 'border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200';
   } else if (app.status === 'verify' || app.status === 'quicken') {
     statusBadgeClass = 'border-amber-600 dark:border-amber-500 bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-200';
@@ -843,7 +843,7 @@ function createAppCardHtml(app) {
   // Split APK badge
   let splitBadge = '';
   if (app.splits && app.splits.length > 0) {
-    const uncompiledSplits = app.splits.filter((s) => s.status && s.status !== 'speed' && s.status !== 'speed-profile');
+    const uncompiledSplits = app.splits.filter((s) => s.status && s.status !== 'speed' && s.status !== 'speed-profile' && s.status !== 'everything');
     const splitColor = uncompiledSplits.length > 0
       ? 'border-amber-500/40 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
       : 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400';
@@ -867,11 +867,13 @@ function createAppCardHtml(app) {
       total: app.secondaryDex.length,
       optimizableCount: app.secondaryDex.filter((s) => s.isOptimizable).length,
       restrictedCount: app.secondaryDex.filter((s) => s.isUnsupportedContext || s.isRemoved).length,
-      compiledCount: app.secondaryDex.filter((s) => s.status === 'speed' || s.status === 'speed-profile').length,
+      compiledCount: app.secondaryDex.filter((s) => s.status === 'speed' || s.status === 'speed-profile' || s.status === 'everything').length,
     };
 
+    const hasEverythingSec = app.secondaryDex.some((s) => s.status === 'everything');
+    const compiledModeLabel = hasEverythingSec ? 'everything' : 'speed';
     let secColor = 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300';
-    let secText = `[sec-dex: speed]`;
+    let secText = `[sec-dex: ${compiledModeLabel}]`;
     let secTooltip = `次要 DEX: 共 ${summary.total} 個 (${summary.compiledCount} 已最佳化)`;
 
     if (summary.restrictedCount === summary.total) {
@@ -1357,6 +1359,7 @@ async function handleStartBatch() {
         const compileOpts = {
           onOutput: (chunk) => appendTerminalLog(chunk),
           skipQueryStatus: true,
+          appInfo: app,
         };
         if (state.compilerReason && state.compilerReason !== 'default') {
           compileOpts.compilerReason = state.compilerReason;
@@ -1612,6 +1615,7 @@ async function handleStartFastAot() {
         onOutput: (chunk) => appendTerminalLog(chunk),
         skipQueryStatus: true,
         force: false, // Issue #3 requirement: 不加 -f
+        appInfo: app,
       });
       app.status = updated.status;
       app.reason = updated.reason;
@@ -2520,7 +2524,7 @@ function openSplitModal(packageName) {
         .map((s, idx) => {
           const splitId = s.splitName || s.name;
           const statusText = s.status || 'unknown';
-          const isCompiled = statusText === 'speed' || statusText === 'speed-profile';
+          const isCompiled = statusText === 'speed' || statusText === 'speed-profile' || statusText === 'everything';
           return `
             <label class="flex items-center justify-between p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100/60 dark:hover:bg-slate-800/60 cursor-pointer transition-colors">
               <div class="flex items-center gap-2 min-w-0 flex-1">

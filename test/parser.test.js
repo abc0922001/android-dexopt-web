@@ -16,6 +16,7 @@ import {
   parseSystemDexoptProps,
   formatCpuConfigSummary,
 } from '../src/parser.js';
+import { AdbController } from '../src/adb-controller.js';
 
 test('parsePackageList correctly parses third party and system packages', () => {
   const sample = `
@@ -883,6 +884,96 @@ test('formatCpuConfigSummary formats Traditional Chinese description for various
   const sBg = formatCpuConfigSummary(props, 'bg-dexopt');
   assert.ok(sBg.includes('4 執行緒') || sBg.includes('小核心') || sBg.includes('降溫'));
 });
+
+test('parseDumpsysPackageStream recognizes everything status on secondary dex as compiled and not optimizable', () => {
+  const sample = `
+Dexopt state:
+  [com.example.game]
+    path: /data/app/~~xyz/com.example.game/base.apk
+      arm64: [status=everything] [reason=cmdline] [primary-abi]
+    known secondary dex files:
+      /data/user/0/com.example.game/app_pccache/5/pcam.jar
+        arm64: [status=everything] [reason=cmdline] [primary-abi]
+        class loader context: PCL[];PCL[/data/app/base.apk]
+`;
+  const map = parseDumpsysPackageStream(sample);
+  const game = map.get('com.example.game');
+  assert.ok(game);
+  assert.strictEqual(game.status, 'everything');
+  assert.strictEqual(game.hasSecondaryDex, true);
+  assert.strictEqual(game.hasOptimizableSecondaryDex, false);
+  assert.strictEqual(game.secondaryDex[0].status, 'everything');
+  assert.strictEqual(game.secondaryDex[0].isOptimizable, false);
+  assert.strictEqual(game.secondaryDexSummary.compiledCount, 1);
+  assert.strictEqual(game.secondaryDexSummary.optimizableCount, 0);
+});
+
+test('AdbController.compilePackage compiles secondary dex with everything mode even when sec-dex was already speed', async () => {
+  const adb = new AdbController();
+  adb.deviceInfo = { sdk: 34 };
+  adb._supportsArtService = true;
+
+  const executedCommands = [];
+  adb.exec = async (cmdArray) => {
+    executedCommands.push(cmdArray);
+    if (cmdArray[0] === 'dumpsys') {
+      return {
+        stdout: `
+Dexopt state:
+  [com.example.game]
+    path: /data/app/~~xyz/com.example.game/base.apk
+      arm64: [status=everything] [reason=cmdline] [primary-abi]
+    known secondary dex files:
+      /data/user/0/com.example.game/app_pccache/5/pcam.jar
+        arm64: [status=everything] [reason=cmdline] [primary-abi]
+        class loader context: PCL[];PCL[/data/app/base.apk]
+`,
+        stderr: '',
+        exitCode: 0,
+      };
+    }
+    return { stdout: 'Success', stderr: '', exitCode: 0 };
+  };
+
+  // App where sec-dex was previously compiled to 'speed' (so hasOptimizableSecondaryDex is false)
+  const appInfo = {
+    packageName: 'com.example.game',
+    status: 'speed',
+    hasSecondaryDex: true,
+    hasOptimizableSecondaryDex: false,
+    secondaryDex: [
+      {
+        path: '/data/user/0/com.example.game/app_pccache/5/pcam.jar',
+        status: 'speed',
+        reason: 'cmdline',
+        isUnsupportedContext: false,
+        isRemoved: false,
+        isOptimizable: false,
+      },
+    ],
+    secondaryDexSummary: {
+      total: 1,
+      optimizableCount: 0,
+      restrictedCount: 0,
+      compiledCount: 1,
+    },
+  };
+
+  const updated = await adb.compilePackage('com.example.game', {
+    filter: 'everything',
+    force: true,
+    appInfo,
+  });
+
+  // 1st command: primary APK with everything
+  assert.deepStrictEqual(executedCommands[0], ['cmd', 'art', 'compile', '-m', 'everything', '-f', 'com.example.game']);
+  // 2nd command: secondary DEX with everything
+  assert.deepStrictEqual(executedCommands[1], ['cmd', 'art', 'compile', '-m', 'everything', '-f', '--secondary-dex', 'com.example.game']);
+  assert.strictEqual(updated.status, 'everything');
+  assert.strictEqual(updated.secondaryDex[0].status, 'everything');
+  assert.strictEqual(updated.hasOptimizableSecondaryDex, false);
+});
+
 
 
 
