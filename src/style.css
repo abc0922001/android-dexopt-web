@@ -3,26 +3,52 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  html {
+    color-scheme: light;
+    accent-color: #0891b2;
+    scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
+    scrollbar-width: thin;
+  }
+  html.dark {
+    color-scheme: dark;
+    accent-color: #06b6d4;
+  }
+  dialog:modal {
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
+    background: rgba(15, 23, 42, 0.6);
+    backdrop-filter: blur(4px);
+    overflow: hidden;
+  }
   body {
     @apply antialiased text-slate-800 dark:text-slate-100 bg-[#f8fafc] dark:bg-[#0c1322] min-h-screen transition-colors duration-200;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
   }
 }
 
-/* Custom scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.4);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.7);
+/* Custom scrollbars (legacy fallback for browsers without standard scrollbar-color) */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.4);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.7);
+  }
 }
 
 .filter-pill {
@@ -58,14 +84,16 @@
   color: #ffffff;
 }
 
-.filter-pill.active {
+.filter-pill.active,
+.filter-pill[aria-selected="true"] {
   background-color: #cffafe;
   border-color: #0891b2;
   color: #155e75;
   font-weight: 600;
 }
 
-:is(.dark .filter-pill.active) {
+:is(.dark .filter-pill.active),
+:is(.dark .filter-pill[aria-selected="true"]) {
   background-color: #083344;
   border-color: #06b6d4;
   color: #a5f3fc;
@@ -122,5 +150,53 @@
   .app-card-actions button:not(.btn-force-stop-app) {
     flex: initial;
   }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@supports not (scrollbar-width: none) {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Defer rendering off-screen cards in long lists */
+.app-card:nth-child(n+13),
+#sectionCannotAot .app-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 150px;
+}
+
+/* Native <progress> styling */
+.batch-progress {
+  appearance: none;
+  background-color: #e2e8f0;
+  color: #06b6d4;
+}
+
+:is(.dark .batch-progress) {
+  background-color: #1e293b;
+}
+
+.batch-progress::-webkit-progress-bar {
+  background-color: #e2e8f0;
+  border-radius: 9999px;
+}
+
+:is(.dark .batch-progress)::-webkit-progress-bar {
+  background-color: #1e293b;
+}
+
+.batch-progress::-webkit-progress-value {
+  background: linear-gradient(to right, #06b6d4, #2dd4bf);
+  border-radius: 9999px;
+  transition: width 0.3s ease;
+}
+
+.batch-progress::-moz-progress-bar {
+  background: linear-gradient(to right, #06b6d4, #2dd4bf);
+  border-radius: 9999px;
 }
 

@@ -348,9 +348,18 @@ const queueManager = new AotQueueManager({
 
 /* ---------------- Theme Setup ---------------- */
 
-function applyTheme(theme) {
+const themeMediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
+
+function applyTheme(theme, { persist = true } = {}) {
   state.theme = theme;
-  localStorage.setItem('theme', theme);
+  if (persist) {
+    localStorage.setItem('theme', theme);
+  }
+  const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+  if (colorSchemeMeta) {
+    const hasSaved = Boolean(localStorage.getItem('theme'));
+    colorSchemeMeta.setAttribute('content', hasSaved ? (theme === 'dark' ? 'dark' : 'light') : 'light dark');
+  }
   if (theme === 'dark') {
     el.html.classList.add('dark');
     el.themeIcon.innerHTML = ICONS.sun;
@@ -363,6 +372,90 @@ function applyTheme(theme) {
 el.themeToggle.addEventListener('click', () => {
   applyTheme(state.theme === 'dark' ? 'light' : 'dark');
 });
+
+themeMediaQuery?.addEventListener('change', (e) => {
+  if (!localStorage.getItem('theme')) {
+    applyTheme(e.matches ? 'dark' : 'light', { persist: false });
+  }
+});
+
+window.addEventListener('storage', (e) => {
+  if (e.key === 'theme') {
+    const nextTheme = e.newValue || (themeMediaQuery?.matches ? 'dark' : 'light');
+    applyTheme(nextTheme, { persist: false });
+  }
+});
+
+/* ---------------- Native Modal Dialog & Progress Helpers ---------------- */
+
+const modalCloseCallbacks = new WeakMap();
+
+function registerModalDialog(dialogEl, onClose) {
+  if (!dialogEl) return;
+  if (onClose) {
+    modalCloseCallbacks.set(dialogEl, onClose);
+  }
+  if (dialogEl.dataset.dialogInit === 'true') return;
+  dialogEl.dataset.dialogInit = 'true';
+
+  dialogEl.addEventListener('close', () => {
+    dialogEl.classList.add('hidden');
+    const cb = modalCloseCallbacks.get(dialogEl);
+    if (cb) cb();
+  });
+
+  // Fallback light-dismiss for browsers without native closedby="any" support
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    let pointerStartedOutside = false;
+    const isOutsideDialogBox = (e) => {
+      const rect = dialogEl.getBoundingClientRect();
+      return (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      );
+    };
+    dialogEl.addEventListener('pointerdown', (e) => {
+      pointerStartedOutside = e.target === dialogEl && isOutsideDialogBox(e);
+    });
+    dialogEl.addEventListener('click', (e) => {
+      if (pointerStartedOutside && e.target === dialogEl && isOutsideDialogBox(e)) {
+        closeModalDialog(dialogEl);
+      }
+      pointerStartedOutside = false;
+    });
+  }
+}
+
+function openModalDialog(dialogEl, onClose) {
+  if (!dialogEl) return;
+  registerModalDialog(dialogEl, onClose);
+  dialogEl.classList.remove('hidden');
+  if (typeof dialogEl.showModal === 'function' && !dialogEl.open) {
+    dialogEl.showModal();
+  }
+}
+
+function closeModalDialog(dialogEl) {
+  if (!dialogEl) return;
+  dialogEl.classList.add('hidden');
+  if (typeof dialogEl.close === 'function' && dialogEl.open) {
+    dialogEl.close();
+  } else {
+    const cb = modalCloseCallbacks.get(dialogEl);
+    if (cb) cb();
+  }
+}
+
+function setBatchProgressValue(value, indeterminate = false) {
+  if (!el.batchProgressBar) return;
+  if (indeterminate) {
+    el.batchProgressBar.removeAttribute('value');
+  } else {
+    el.batchProgressBar.value = value;
+  }
+}
 
 /* ---------------- Terminal Drawer ---------------- */
 
@@ -410,28 +503,56 @@ el.btnCopyLog.addEventListener('click', async () => {
 /* ---------------- Toast Notification ---------------- */
 
 let toastTimer = null;
+let toastVisible = false;
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  toastVisible = false;
+  el.toast?.classList.add('translate-y-[-120%]', 'opacity-0', 'pointer-events-none');
+}
+
+function scheduleToastDismiss(delay = 4000) {
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  if (!toastVisible || el.toast?.contains(document.activeElement)) return;
+  toastTimer = setTimeout(hideToast, delay);
+}
+
 function showToast(title, message, type = 'info') {
   clearTimeout(toastTimer);
   el.toastTitle.textContent = title;
   el.toastMessage.textContent = message;
 
+  const isError = type === 'error';
+  el.toast.setAttribute('role', isError ? 'alert' : 'status');
+  el.toast.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+
   let iconSvg = ICONS.zap;
   if (type === 'error') {
-    iconSvg = `<svg class="w-5 h-5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-width="2"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01"/></svg>`;
+    iconSvg = `<svg class="w-5 h-5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke-width="2"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01"/></svg>`;
   } else if (type === 'warning') {
-    iconSvg = `<svg class="w-5 h-5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>`;
+    iconSvg = `<svg class="w-5 h-5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>`;
   }
   el.toastIcon.innerHTML = iconSvg;
 
+  toastVisible = true;
   el.toast.classList.remove('translate-y-[-120%]', 'opacity-0', 'pointer-events-none');
-  toastTimer = setTimeout(() => {
-    el.toast.classList.add('translate-y-[-120%]', 'opacity-0', 'pointer-events-none');
-  }, 4000);
+  scheduleToastDismiss(4000);
 }
 
-el.toastClose.addEventListener('click', () => {
-  el.toast.classList.add('translate-y-[-120%]', 'opacity-0', 'pointer-events-none');
+el.toast?.addEventListener('focusin', () => {
+  clearTimeout(toastTimer);
+  toastTimer = null;
 });
+
+el.toast?.addEventListener('focusout', (e) => {
+  if (!el.toast.contains(e.relatedTarget)) {
+    scheduleToastDismiss(4000);
+  }
+});
+
+el.toastClose.addEventListener('click', hideToast);
 
 /* ---------------- Dexopt Mode Selector ---------------- */
 
@@ -1169,7 +1290,7 @@ function openBatchModal(targetMode) {
   }
   updatePillCounts();
   updateBatchModalPreview();
-  el.batchConfirmModal?.classList.remove('hidden');
+  openModalDialog(el.batchConfirmModal);
 }
 
 function updateBatchModalPreview() {
@@ -1200,7 +1321,7 @@ function updateBatchModalPreview() {
 }
 
 function closeBatchModal() {
-  el.batchConfirmModal?.classList.add('hidden');
+  closeModalDialog(el.batchConfirmModal);
 }
 
 async function handleStartBatch() {
@@ -1225,10 +1346,8 @@ async function handleStartBatch() {
     el.btnCancelBatch?.classList.remove('hidden');
 
     if (el.batchProgressCount) el.batchProgressCount.textContent = '全機極速模式 (-f -a)';
-    if (el.batchProgressBar) {
-      el.batchProgressBar.style.width = '100%';
-      el.batchProgressBar.classList.add('animate-pulse');
-    }
+    el.batchProgressBar?.classList.add('animate-pulse');
+    setBatchProgressValue(0, true);
     if (el.batchProgressCurrentApp) {
       el.batchProgressCurrentApp.textContent = `正在執行全機極速最佳化: cmd package compile -m ${targetMode} -f -a`;
     }
@@ -1278,6 +1397,7 @@ async function handleStartBatch() {
       state.isBatchRunning = false;
       state.batchAbortController = null;
       el.batchProgressBar?.classList.remove('animate-pulse');
+      setBatchProgressValue(100);
       el.btnFastAot?.removeAttribute('disabled');
       el.btnBatchSpeed?.removeAttribute('disabled');
       el.btnBatchSpeedProfile?.removeAttribute('disabled');
@@ -1288,6 +1408,7 @@ async function handleStartBatch() {
       setTimeout(() => {
         if (!state.isBatchRunning) {
           el.batchProgressBarContainer?.classList.add('hidden');
+          setBatchProgressValue(0);
         }
       }, 4000);
     }
@@ -1345,7 +1466,7 @@ async function handleStartBatch() {
       const pct = Math.round(((i + 1) / targetList.length) * 100);
 
       if (el.batchProgressCount) el.batchProgressCount.textContent = `[${i + 1}/${targetList.length}] (${pct}%)`;
-      if (el.batchProgressBar) el.batchProgressBar.style.width = `${pct}%`;
+      setBatchProgressValue(pct);
       if (el.batchProgressCurrentApp) el.batchProgressCurrentApp.textContent = `正在編譯 [${i + 1}/${targetList.length}]: ${app.displayName} (${app.packageName})`;
 
       // Highlight app card
@@ -1409,6 +1530,7 @@ async function handleStartBatch() {
     setTimeout(() => {
       if (!state.isBatchRunning) {
         el.batchProgressBarContainer?.classList.add('hidden');
+        setBatchProgressValue(0);
       }
     }, 4000);
   }
@@ -1546,11 +1668,11 @@ function openFastAotModal(initialMode) {
       .join('');
   }
 
-  el.fastAotConfirmModal?.classList.remove('hidden');
+  openModalDialog(el.fastAotConfirmModal);
 }
 
 function closeFastAotModal() {
-  el.fastAotConfirmModal?.classList.add('hidden');
+  closeModalDialog(el.fastAotConfirmModal);
 }
 
 async function handleStartFastAot() {
@@ -1600,7 +1722,7 @@ async function handleStartFastAot() {
     const pct = Math.round(((i + 1) / candidates.length) * 100);
 
     if (el.batchProgressCount) el.batchProgressCount.textContent = `[${i + 1}/${candidates.length}] (${pct}%)`;
-    if (el.batchProgressBar) el.batchProgressBar.style.width = `${pct}%`;
+    setBatchProgressValue(pct);
     if (el.batchProgressCurrentApp) el.batchProgressCurrentApp.textContent = `正在快速編譯 [${i + 1}/${candidates.length}]: ${app.displayName} (${app.packageName})`;
 
     const cardBtn = document.querySelector(`[data-package="${app.packageName}"]`);
@@ -1716,11 +1838,11 @@ function showFastAotResultModal({ total, success, failed, duration, results, was
       .join('');
   }
 
-  el.fastAotResultModal?.classList.remove('hidden');
+  openModalDialog(el.fastAotResultModal);
 }
 
 function closeFastAotResultModal() {
-  el.fastAotResultModal?.classList.add('hidden');
+  closeModalDialog(el.fastAotResultModal);
 }
 
 /* ---------------- Profile Inspection & Dynamic Mode (Issue #5) ---------------- */
@@ -1786,11 +1908,11 @@ function openCheckProfileModal() {
     return;
   }
   updatePillCounts();
-  el.checkProfileConfirmModal?.classList.remove('hidden');
+  openModalDialog(el.checkProfileConfirmModal);
 }
 
 function closeCheckProfileModal() {
-  el.checkProfileConfirmModal?.classList.add('hidden');
+  closeModalDialog(el.checkProfileConfirmModal);
 }
 
 async function handleStartBatchCheckProfile() {
@@ -1857,7 +1979,7 @@ async function handleStartBatchCheckProfile() {
     const pct = Math.round(((i + 1) / targets.length) * 100);
 
     if (el.batchProgressCount) el.batchProgressCount.textContent = `[${i + 1}/${targets.length}] (${pct}%)`;
-    if (el.batchProgressBar) el.batchProgressBar.style.width = `${pct}%`;
+    setBatchProgressValue(pct);
     if (el.batchProgressCurrentApp) el.batchProgressCurrentApp.textContent = `正在檢查 Profile [${i + 1}/${targets.length}]: ${app.displayName} (${app.packageName})`;
 
     try {
@@ -1938,7 +2060,12 @@ function openSingleForceStopModal(packageName, displayName) {
     `;
   }
   el.forceStopScopeContainer?.classList.add('hidden');
-  el.forceStopConfirmModal?.classList.remove('hidden');
+  openModalDialog(el.forceStopConfirmModal, resetForceStopModalState);
+}
+
+function resetForceStopModalState() {
+  el.forceStopGoogleSearchLink?.classList.add('hidden');
+  state.pendingForceStop = null;
 }
 
 function openBatchForceStopModal() {
@@ -1962,13 +2089,13 @@ function openBatchForceStopModal() {
     `;
   }
   el.forceStopScopeContainer?.classList.remove('hidden');
-  el.forceStopConfirmModal?.classList.remove('hidden');
+  openModalDialog(el.forceStopConfirmModal, resetForceStopModalState);
 }
 
 function closeForceStopModal() {
-  el.forceStopConfirmModal?.classList.add('hidden');
   el.forceStopGoogleSearchLink?.classList.add('hidden');
   state.pendingForceStop = null;
+  closeModalDialog(el.forceStopConfirmModal);
 }
 
 async function handleConfirmForceStop() {
@@ -2197,11 +2324,11 @@ function updateQueueUi(items = queueManager.items) {
 
 function openQueueModal() {
   updateQueueUi();
-  el.queueStatusModal?.classList.remove('hidden');
+  openModalDialog(el.queueStatusModal);
 }
 
 function closeQueueModal() {
-  el.queueStatusModal?.classList.add('hidden');
+  closeModalDialog(el.queueStatusModal);
 }
 
 /* ---------------- AOT Queue Listeners ---------------- */
@@ -2443,12 +2570,12 @@ async function openDevicePropsModal() {
     showToast('尚未連線', '請先連線至 Android 裝置或開啟示範模式。', 'warning');
     return;
   }
-  el.devicePropsModal?.classList.remove('hidden');
+  openModalDialog(el.devicePropsModal);
   await loadDeviceProps();
 }
 
 function closeDevicePropsModal() {
-  el.devicePropsModal?.classList.add('hidden');
+  closeModalDialog(el.devicePropsModal);
 }
 
 async function loadDeviceProps() {
@@ -2544,12 +2671,14 @@ function openSplitModal(packageName) {
     }
   }
 
-  el.splitModal?.classList.remove('hidden');
+  openModalDialog(el.splitModal, () => {
+    state.pendingSplitApp = null;
+  });
 }
 
 function closeSplitModal() {
-  el.splitModal?.classList.add('hidden');
   state.pendingSplitApp = null;
+  closeModalDialog(el.splitModal);
 }
 
 el.btnCloseSplitModal?.addEventListener('click', closeSplitModal);
@@ -2606,12 +2735,12 @@ async function openRootModal() {
     showToast('尚未連線', '請先連線至 Android 裝置或開啟示範模式。', 'warning');
     return;
   }
-  el.rootExpertModal?.classList.remove('hidden');
+  openModalDialog(el.rootExpertModal);
   await probeRootStatus();
 }
 
 function closeRootModal() {
-  el.rootExpertModal?.classList.add('hidden');
+  closeModalDialog(el.rootExpertModal);
 }
 
 async function probeRootStatus() {
@@ -2704,7 +2833,7 @@ el.btnCloseRootModalHeader?.addEventListener('click', closeRootModal);
 
 /* ---------------- Initial Boot ---------------- */
 renderAppVersion();
-applyTheme(state.theme);
+applyTheme(state.theme, { persist: false });
 setDexoptMode(state.dexoptMode);
 updateAdvancedCpuHint();
 updateAdvancedBadge();

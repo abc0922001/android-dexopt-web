@@ -3,6 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    (function () {
+      var saved = localStorage.getItem('theme');
+      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var theme = saved || (prefersDark ? 'dark' : 'light');
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      var meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) {
+        meta.setAttribute('content', saved ? (saved === 'dark' ? 'dark' : 'light') : 'light dark');
+      }
+    })();
+  </script>
   <title>Android Dexopt Studio Web - WebADB ART 效能最佳化工具</title>
   <meta name="description" content="純前端 WebADB Android ART Dexopt 效能最佳化管理工具，支援 WebUSB、bg-dexopt-job 與單一 App AOT 編譯。" />
   <meta name="theme-color" content="#06b6d4" />
@@ -24,7 +37,7 @@
     <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
       <div class="flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-white shadow-md shadow-cyan-500/20">
-          <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24">
+          <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M13 10V3L4 14h7v7l9-11h-7z"/>
           </svg>
         </div>
@@ -33,7 +46,7 @@
             <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Android Dexopt Studio Web
             </h1>
-            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.6.0</span>
+            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.8.0</span>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400">
             WebUSB ART AOT Compiler & Package Manager
@@ -45,49 +58,49 @@
       <div class="flex items-center gap-2.5 sm:gap-3 flex-wrap">
         <!-- Offline Indicator Badge (Issue #1) -->
         <span id="offlineIndicatorBadge" class="hidden px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 flex items-center gap-1.5" title="目前無網際網路連線，WebUSB 本機傳輸運作正常">
-          <svg class="w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 5.636a9 9 0 010 12.728m0 0l-2.829-2.829m2.829 2.829L21 21M15.536 8.464a5 5 0 010 7.072m0 0l-2.829-2.829M1.414 1.414l21.172 21.172M6.343 6.343a9 9 0 000 12.728M8.464 8.464a5 5 0 000 7.072"/></svg>
+          <svg class="w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 5.636a9 9 0 010 12.728m0 0l-2.829-2.829m2.829 2.829L21 21M15.536 8.464a5 5 0 010 7.072m0 0l-2.829-2.829M1.414 1.414l21.172 21.172M6.343 6.343a9 9 0 000 12.728M8.464 8.464a5 5 0 000 7.072"/></svg>
           <span class="hidden sm:inline">離線運作中</span>
         </span>
 
         <!-- Connection Badge / Button -->
         <div id="connectionContainer" class="flex items-center gap-2">
           <!-- Populated by JS -->
-          <button id="btnConnect" class="px-4 py-2 rounded-xl text-sm font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-md shadow-cyan-500/20 transition-all flex items-center gap-2 cursor-pointer active:scale-95">
-            <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 9l4-4 4 4m0 6l-4 4-4-4m4-10v16"/></svg>
+          <button id="btnConnect" type="button" class="px-4 py-2 rounded-xl text-sm font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-md shadow-cyan-500/20 transition-all flex items-center gap-2 cursor-pointer active:scale-95">
+            <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 9l4-4 4 4m0 6l-4 4-4-4m4-10v16"/></svg>
             連接裝置 (Connect)
           </button>
-          <button id="btnDemoMode" class="px-3 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 transition-all cursor-pointer">
+          <button id="btnDemoMode" type="button" class="px-3 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 transition-all cursor-pointer">
             示範模式 (Demo)
           </button>
         </div>
 
         <!-- Device ART Scheduler Diagnostics Button -->
-        <button id="btnOpenDevicePropsModal" aria-label="查看裝置 ART 硬體調度環境" title="查看裝置 CPU 核心與 dex2oat 執行緒調度參數" class="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-semibold">
-          <svg class="w-4 h-4 text-cyan-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+        <button id="btnOpenDevicePropsModal" type="button" aria-label="查看裝置 ART 硬體調度環境" title="查看裝置 CPU 核心與 dex2oat 執行緒調度參數" class="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-semibold">
+          <svg class="w-4 h-4 text-cyan-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
           <span class="hidden md:inline">ART 環境</span>
         </button>
 
         <!-- Root Expert Mode Button -->
-        <button id="btnOpenRootModal" aria-label="Root 專家級調校" title="啟用 Root 專家級 dex2oat 旗標注入與核心綁定" class="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-semibold">
-          <svg class="w-4 h-4 text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+        <button id="btnOpenRootModal" type="button" aria-label="Root 專家級調校" title="啟用 Root 專家級 dex2oat 旗標注入與核心綁定" class="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-semibold">
+          <svg class="w-4 h-4 text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
           <span class="hidden md:inline">Root 調校</span>
         </button>
 
         <!-- Theme Toggle -->
-        <button id="btnThemeToggle" aria-label="切換深淺色主題 (Toggle dark/light theme)" title="切換明暗主題" class="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer flex items-center justify-center">
+        <button id="btnThemeToggle" type="button" aria-label="切換深淺色主題 (Toggle dark/light theme)" title="切換明暗主題" class="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer flex items-center justify-center">
           <span id="themeIcon"></span>
         </button>
 
         <!-- AOT Queue Status Button -->
-        <button id="btnOpenQueueModal" aria-label="查看 AOT 執行佇列狀態表" title="查看目前 AOT 佇列執行進度與等待清單" class="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer relative flex items-center gap-1.5 text-xs font-semibold">
-          <svg class="w-4 h-4 text-cyan-500 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 6v12"/></svg>
+        <button id="btnOpenQueueModal" type="button" aria-label="查看 AOT 執行佇列狀態表" title="查看目前 AOT 佇列執行進度與等待清單" class="px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer relative flex items-center gap-1.5 text-xs font-semibold">
+          <svg class="w-4 h-4 text-cyan-500 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 6v12"/></svg>
           <span class="hidden sm:inline">AOT 佇列</span>
           <span id="queueBadge" class="hidden px-1.5 py-0.2 rounded-full text-[10px] bg-cyan-500 text-slate-950 font-mono font-bold">0</span>
         </button>
 
         <!-- Log Drawer Toggle -->
-        <button id="btnToggleLog" aria-label="切換終端日誌 (Toggle terminal log drawer)" title="切換日誌抽屜" class="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer relative flex items-center justify-center">
-          <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+        <button id="btnToggleLog" type="button" aria-label="切換終端日誌 (Toggle terminal log drawer)" title="切換日誌抽屜" class="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer relative flex items-center justify-center">
+          <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
           <span id="logActiveDot" class="hidden absolute top-2 right-2 w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
         </button>
       </div>
@@ -150,13 +163,13 @@
           <div class="flex items-center gap-3">
             <span class="text-sm font-semibold text-slate-900 dark:text-slate-100">Dexopt modes</span>
             <div class="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60" role="tablist">
-              <button id="modeSpeed" class="px-3.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer" role="tab">
+              <button id="modeSpeed" type="button" class="px-3.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer" role="tab" aria-selected="true">
                 speed
               </button>
-              <button id="modeSpeedProfile" class="px-3.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer" role="tab">
+              <button id="modeSpeedProfile" type="button" class="px-3.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer" role="tab" aria-selected="false">
                 speed-profile
               </button>
-              <button id="modeEverything" class="px-3.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer" role="tab" title="everything 強制全量編譯所有類別與方法（含靜態初始化與超大方法），耗時最長且空間最大，追求零 JIT。">
+              <button id="modeEverything" type="button" class="px-3.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer" role="tab" aria-selected="false" title="everything 強制全量編譯所有類別與方法（含靜態初始化與超大方法），耗時最長且空間最大，追求零 JIT。">
                 everything
               </button>
             </div>
@@ -239,22 +252,23 @@
     </section>
 
     <!-- Search Bar & Filter Pills (Matches visual mockup) -->
-    <div class="flex flex-col gap-3 mb-6">
+    <search class="flex flex-col gap-3 mb-6" aria-label="應用程式搜尋與篩選">
       <!-- Search Input & Sort Controls -->
       <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
         <!-- Search Input -->
         <div class="relative flex-1">
           <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-            <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
           </div>
           <input
             id="searchInput"
             type="text"
+            aria-label="搜尋應用程式名稱或套件名稱"
             placeholder="Search..."
             class="w-full pl-10 pr-10 py-2.5 bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800/80 rounded-xl text-sm placeholder-slate-400 dark:placeholder-slate-500 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500 transition-all shadow-sm"
           />
-          <button id="btnClearSearch" aria-label="清除搜尋內容 (Clear search input)" title="清除搜尋" class="hidden absolute inset-y-0 right-0 pr-3 w-10 h-full flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
-            <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          <button id="btnClearSearch" type="button" aria-label="清除搜尋內容 (Clear search input)" title="清除搜尋" class="hidden absolute inset-y-0 right-0 pr-3 w-10 h-full flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
+            <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
 
@@ -262,7 +276,7 @@
         <div class="flex items-center gap-2 shrink-0">
           <div class="relative flex items-center w-full sm:w-auto">
             <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-              <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h18M6 10h12M9 16h6M11 20h2"/></svg>
+              <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h18M6 10h12M9 16h6M11 20h2"/></svg>
             </div>
             <select
               id="sortSelect"
@@ -278,16 +292,17 @@
               <option value="usage_desc">使用時間：高 → 低</option>
             </select>
             <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-slate-400">
-              <svg class="w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+              <svg class="w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
             </div>
           </div>
           <button
             id="btnReapplySort"
+            type="button"
             aria-label="重新排序 (Re-apply sort)"
             title="依目前選取的排序條件重新排列所有卡片"
             class="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#131d2e] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-cyan-600 dark:hover:text-cyan-400 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-semibold shadow-sm active:scale-95 shrink-0"
           >
-            <svg class="w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            <svg class="w-3.5 h-3.5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
             <span>重新排序</span>
           </button>
         </div>
@@ -295,26 +310,26 @@
 
       <!-- Filter Category Pills -->
       <div class="flex items-center gap-2 overflow-x-auto pb-1 text-sm no-scrollbar" role="tablist" aria-label="應用程式分類篩選">
-        <button data-filter="all" class="filter-pill active" role="tab" aria-selected="true">
+        <button type="button" data-filter="all" class="filter-pill active" role="tab" aria-selected="true">
           All (<span id="countAll">0</span>)
         </button>
-        <button data-filter="frequently_used" class="filter-pill" role="tab" aria-selected="false">
+        <button type="button" data-filter="frequently_used" class="filter-pill" role="tab" aria-selected="false">
           Frequently Used (<span id="countFrequentlyUsed">0</span>)
         </button>
-        <button data-filter="user" class="filter-pill" role="tab" aria-selected="false">
+        <button type="button" data-filter="user" class="filter-pill" role="tab" aria-selected="false">
           User Apps (<span id="countUser">0</span>)
         </button>
-        <button data-filter="system" class="filter-pill" role="tab" aria-selected="false">
+        <button type="button" data-filter="system" class="filter-pill" role="tab" aria-selected="false">
           System Apps (<span id="countSystem">0</span>)
         </button>
-        <button data-filter="general" class="filter-pill" role="tab" aria-selected="false">
+        <button type="button" data-filter="general" class="filter-pill" role="tab" aria-selected="false">
           General (<span id="countGeneral">0</span>)
         </button>
-        <button data-filter="cannot_aot" class="filter-pill" role="tab" aria-selected="false">
+        <button type="button" data-filter="cannot_aot" class="filter-pill" role="tab" aria-selected="false">
           Cannot AOT (<span id="countCannotAot">0</span>)
         </button>
       </div>
-    </div>
+    </search>
 
     <!-- Main Content Area -->
     <main id="mainAppArea" class="flex-1 flex flex-col">
@@ -374,9 +389,7 @@
           </div>
           <span id="batchProgressCount" class="font-mono text-cyan-600 dark:text-cyan-400 font-semibold">[0/0] (0%)</span>
         </div>
-        <div class="w-full bg-slate-200 dark:bg-slate-800 rounded-full h-2.5 overflow-hidden">
-          <div id="batchProgressBar" class="bg-gradient-to-r from-cyan-500 to-teal-400 h-2.5 rounded-full transition-all duration-300 w-0"></div>
-        </div>
+        <progress id="batchProgressBar" max="100" value="0" aria-labelledby="batchProgressTitle" class="batch-progress block w-full h-2.5 rounded-full overflow-hidden"></progress>
         <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
           <span id="batchProgressCurrentApp" class="truncate max-w-[70%] font-mono">準備中...</span>
           <button id="btnStopBatchProgress" class="text-rose-500 hover:text-rose-400 font-semibold cursor-pointer underline">中斷批次任務</button>
@@ -427,7 +440,7 @@
       <div class="flex items-center gap-2">
         <span class="font-semibold text-slate-600 dark:text-slate-400">Android Dexopt Studio Web</span>
         <span class="opacity-40">•</span>
-        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.6.0</span>
+        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.8.0</span>
       </div>
       <div>
         <span>純前端 WebUSB 直連 • 免安裝 ADB • 離線 PWA 支援</span>
@@ -445,39 +458,39 @@
         <span class="font-semibold text-slate-300">Terminal & ADB Log Stream</span>
       </div>
       <div class="flex items-center gap-1.5">
-        <button id="btnCopyLog" aria-label="複製所有日誌 (Copy all terminal logs)" title="複製所有日誌" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-center">
-          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+        <button id="btnCopyLog" type="button" aria-label="複製所有日誌 (Copy all terminal logs)" title="複製所有日誌" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-center">
+          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
         </button>
-        <button id="btnClearLog" aria-label="清除所有日誌 (Clear all terminal logs)" title="清除日誌" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-center">
-          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+        <button id="btnClearLog" type="button" aria-label="清除所有日誌 (Clear all terminal logs)" title="清除日誌" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-center">
+          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
         </button>
-        <button id="btnCloseLog" aria-label="收起抽屜 (Close terminal drawer)" title="收起抽屜" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-center">
-          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+        <button id="btnCloseLog" type="button" aria-label="收起抽屜 (Close terminal drawer)" title="收起抽屜" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-center">
+          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
         </button>
       </div>
     </div>
     <!-- Terminal Body -->
-    <pre id="terminalContent" class="h-56 overflow-y-auto p-4 font-mono text-xs leading-relaxed text-slate-300 selection:bg-cyan-500 selection:text-slate-950 whitespace-pre-wrap"></pre>
+    <pre id="terminalContent" tabindex="0" role="region" aria-label="Terminal & ADB Log Stream" class="h-56 overflow-y-auto p-4 font-mono text-xs leading-relaxed text-slate-300 selection:bg-cyan-500 selection:text-slate-950 whitespace-pre-wrap focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"></pre>
   </aside>
 
   <!-- Error / Alert Toast -->
-  <div id="toast" role="alert" aria-live="assertive" class="fixed top-5 right-5 max-w-md bg-slate-900 text-white border border-slate-700 rounded-xl p-4 shadow-2xl z-50 transform transition-all duration-300 translate-y-[-120%] opacity-0 pointer-events-none flex items-start gap-3">
-    <div id="toastIcon" class="shrink-0 mt-0.5 text-cyan-400"></div>
+  <div id="toast" role="status" aria-live="polite" class="fixed top-5 right-5 max-w-md bg-slate-900 text-white border border-slate-700 rounded-xl p-4 shadow-2xl z-50 transform transition-all duration-300 translate-y-[-120%] opacity-0 pointer-events-none flex items-start gap-3">
+    <div id="toastIcon" class="shrink-0 mt-0.5 text-cyan-400" aria-hidden="true"></div>
     <div class="flex-1 text-xs">
       <div id="toastTitle" class="font-bold mb-0.5 text-sm">提示</div>
       <div id="toastMessage" class="text-slate-300 leading-normal"></div>
     </div>
-    <button id="toastClose" aria-label="關閉通知 (Close notification)" title="關閉通知" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 cursor-pointer flex items-center justify-center">
-      <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+    <button id="toastClose" type="button" aria-label="關閉通知 (Close notification)" title="關閉通知" class="w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60 cursor-pointer flex items-center justify-center">
+      <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
     </button>
   </div>
 
   <!-- Batch Compile Confirmation Modal -->
-  <div id="batchConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="batchConfirmModal" class="hidden w-[calc(100vw-2rem)] max-w-lg bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="batchModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 flex items-center justify-center shrink-0">
-          <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+          <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
         </div>
         <div class="flex-1">
           <h3 id="batchModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -587,22 +600,22 @@
 
       <!-- Action Buttons -->
       <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnCancelBatchModal" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+        <button id="btnCancelBatchModal" type="button" autofocus class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
           取消
         </button>
-        <button id="btnConfirmBatchModal" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-950 bg-gradient-to-r from-cyan-400 to-teal-400 hover:from-cyan-300 hover:to-teal-300 shadow-md shadow-cyan-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
+        <button id="btnConfirmBatchModal" type="button" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-950 bg-gradient-to-r from-cyan-400 to-teal-400 hover:from-cyan-300 hover:to-teal-300 shadow-md shadow-cyan-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
           <span id="btnConfirmBatchText">開始極速全機編譯 (-f -a)</span>
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Force Stop Confirmation Modal -->
-  <div id="forceStopConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="forceStopModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="forceStopConfirmModal" class="hidden w-[calc(100vw-2rem)] max-w-md bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="forceStopModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+          <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
         </div>
         <div class="flex-1 min-w-0">
           <h3 id="forceStopModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -656,22 +669,22 @@
 
       <!-- Action Buttons -->
       <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnCancelForceStopModal" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+        <button id="btnCancelForceStopModal" type="button" autofocus class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
           取消
         </button>
-        <button id="btnConfirmForceStopModal" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 shadow-md shadow-rose-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
+        <button id="btnConfirmForceStopModal" type="button" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 shadow-md shadow-rose-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
           <span>確認強制停止</span>
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Check Profile Confirmation Modal (Issue #5) -->
-  <div id="checkProfileConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="checkProfileModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="checkProfileConfirmModal" class="hidden w-[calc(100vw-2rem)] max-w-lg bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="checkProfileModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-500 flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
+          <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
         </div>
         <div class="flex-1 min-w-0">
           <h3 id="checkProfileModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -736,22 +749,22 @@
 
       <!-- Action Buttons -->
       <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnCancelCheckProfileModal" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+        <button id="btnCancelCheckProfileModal" type="button" autofocus class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
           取消
         </button>
-        <button id="btnConfirmCheckProfileModal" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 shadow-md shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
+        <button id="btnConfirmCheckProfileModal" type="button" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 shadow-md shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
           <span>開始檢查</span>
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Fast AOT Confirmation Modal -->
-  <div id="fastAotConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="fastAotModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="fastAotConfirmModal" class="hidden w-[calc(100vw-2rem)] max-w-md bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="fastAotModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M13 2.05v3.03c3.39.49 6 3.39 6 6.92 0 .9-.18 1.75-.48 2.54l2.6 1.53c.56-1.24.88-2.62.88-4.07 0-5.18-3.95-9.45-9-9.95zM12 19c-3.87 0-7-3.13-7-7 0-3.53 2.61-6.43 6-6.92V2.05c-5.06.5-9 4.76-9 9.95 0 5.52 4.47 10 9.99 10 3.31 0 6.24-1.61 8.01-4.09l-2.45-1.45C16.2 17.8 14.24 19 12 19z"/><polygon points="12,7 10,13 14,13"/></svg>
+          <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.05v3.03c3.39.49 6 3.39 6 6.92 0 .9-.18 1.75-.48 2.54l2.6 1.53c.56-1.24.88-2.62.88-4.07 0-5.18-3.95-9.45-9-9.95zM12 19c-3.87 0-7-3.13-7-7 0-3.53 2.61-6.43 6-6.92V2.05c-5.06.5-9 4.76-9 9.95 0 5.52 4.47 10 9.99 10 3.31 0 6.24-1.61 8.01-4.09l-2.45-1.45C16.2 17.8 14.24 19 12 19z"/><polygon points="12,7 10,13 14,13"/></svg>
         </div>
         <div class="flex-1 min-w-0">
           <h3 id="fastAotModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -811,22 +824,22 @@
 
       <!-- Action Buttons -->
       <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnCancelFastAotModal" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+        <button id="btnCancelFastAotModal" type="button" autofocus class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
           取消
         </button>
-        <button id="btnConfirmFastAotModal" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
+        <button id="btnConfirmFastAotModal" type="button" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
           <span>開始快速 AOT</span>
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Fast AOT Results Summary Modal -->
-  <div id="fastAotResultModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="fastAotResultModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="fastAotResultModal" class="hidden w-[calc(100vw-2rem)] max-w-lg bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="fastAotResultModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-5 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 flex items-center justify-center shrink-0">
-          <svg class="w-6 h-6 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <svg class="w-6 h-6 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
         </div>
         <div class="flex-1 min-w-0">
           <h3 id="fastAotResultModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -870,12 +883,12 @@
 
       <!-- Action Button -->
       <div class="flex items-center justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnCloseFastAotResultModal" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-950 bg-gradient-to-r from-cyan-400 to-teal-400 hover:from-cyan-300 hover:to-teal-300 shadow-md shadow-cyan-500/20 transition-all cursor-pointer active:scale-95">
+        <button id="btnCloseFastAotResultModal" type="button" autofocus class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-950 bg-gradient-to-r from-cyan-400 to-teal-400 hover:from-cyan-300 hover:to-teal-300 shadow-md shadow-cyan-500/20 transition-all cursor-pointer active:scale-95">
           <span>完成</span>
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Floating Queue Banner -->
   <div id="queueFloatingBanner" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/90 dark:bg-[#0f172a]/95 border border-cyan-500/40 text-white px-4 py-2.5 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3.5 text-xs animate-in fade-in slide-in-from-bottom-3 duration-200">
@@ -886,19 +899,19 @@
       </span>
       <span id="queueFloatingText" class="font-medium text-slate-100">AOT 佇列執行中...</span>
     </div>
-    <button id="btnViewQueueFromBanner" class="px-2.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold transition-colors cursor-pointer text-[11px] shadow-sm active:scale-95">
+    <button id="btnViewQueueFromBanner" type="button" class="px-2.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold transition-colors cursor-pointer text-[11px] shadow-sm active:scale-95">
       查看狀態表
     </button>
   </div>
 
   <!-- Queue Status Table Modal -->
-  <div id="queueStatusModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="queueModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="queueStatusModal" class="hidden w-[calc(100vw-2rem)] max-w-2xl bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="queueModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <!-- Modal Header -->
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3">
           <div class="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-500 flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 6v12"/></svg>
+            <svg class="w-5 h-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/><path stroke-linecap="round" stroke-linejoin="round" d="M8 6v12"/></svg>
           </div>
           <div>
             <h3 id="queueModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -909,8 +922,8 @@
             </p>
           </div>
         </div>
-        <button id="btnCloseQueueModalHeader" aria-label="關閉佇列視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
-          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        <button id="btnCloseQueueModalHeader" type="button" autofocus aria-label="關閉佇列視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
+          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
@@ -976,20 +989,20 @@
 
       <!-- Footer Action Buttons -->
       <div class="flex items-center justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnCloseQueueModal" class="px-5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+        <button id="btnCloseQueueModal" type="button" class="px-5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
           關閉
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Device ART / dex2oat Diagnostics Modal (PLAN.md Section 2.1) -->
-  <div id="devicePropsModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="devicePropsModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="devicePropsModal" class="hidden w-[calc(100vw-2rem)] max-w-xl bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="devicePropsModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3">
           <div class="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-500 flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
           </div>
           <div>
             <h3 id="devicePropsModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -1000,8 +1013,8 @@
             </p>
           </div>
         </div>
-        <button id="btnCloseDevicePropsModalHeader" aria-label="關閉視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
-          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        <button id="btnCloseDevicePropsModalHeader" type="button" autofocus aria-label="關閉視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
+          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
@@ -1038,24 +1051,24 @@
       </div>
 
       <div class="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnRefreshDeviceProps" class="text-xs text-cyan-600 dark:text-cyan-400 hover:underline flex items-center gap-1 cursor-pointer">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+        <button id="btnRefreshDeviceProps" type="button" class="text-xs text-cyan-600 dark:text-cyan-400 hover:underline flex items-center gap-1 cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
           <span>重新探測</span>
         </button>
-        <button id="btnCloseDevicePropsModal" class="px-5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+        <button id="btnCloseDevicePropsModal" type="button" class="px-5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
           關閉
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Split APK & Re-profile Modal (PLAN.md Section 1.4 & 1.5) -->
-  <div id="splitModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="splitModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="splitModal" class="hidden w-[calc(100vw-2rem)] max-w-lg bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="splitModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3">
           <div class="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/30 text-purple-500 flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
           </div>
           <div>
             <h3 id="splitModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -1066,8 +1079,8 @@
             </p>
           </div>
         </div>
-        <button id="btnCloseSplitModalHeader" aria-label="關閉視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
-          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        <button id="btnCloseSplitModalHeader" type="button" autofocus aria-label="關閉視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
+          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
@@ -1096,23 +1109,23 @@
       </div>
 
       <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnCloseSplitModal" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+        <button id="btnCloseSplitModal" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
           關閉
         </button>
-        <button id="btnCompileSelectedSplit" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-950 bg-gradient-to-r from-purple-400 to-indigo-400 hover:from-purple-300 hover:to-indigo-300 shadow-md transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
+        <button id="btnCompileSelectedSplit" type="button" class="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-950 bg-gradient-to-r from-purple-400 to-indigo-400 hover:from-purple-300 hover:to-indigo-300 shadow-md transition-all cursor-pointer flex items-center gap-1.5 active:scale-95">
           <span>編譯選取的 Split 模組</span>
         </button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Root Expert Mode Tuning Modal (PLAN.md Section 3) -->
-  <div id="rootExpertModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="rootModalTitle">
-    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+  <dialog id="rootExpertModal" class="hidden w-[calc(100vw-2rem)] max-w-lg bg-transparent p-0 border-0 shadow-none" closedby="any" aria-labelledby="rootModalTitle">
+    <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800 rounded-2xl w-full p-6 shadow-2xl space-y-4 max-h-[calc(100dvh-2rem)] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3">
           <div class="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
           </div>
           <div>
             <h3 id="rootModalTitle" class="text-base font-bold text-slate-900 dark:text-white">
@@ -1123,8 +1136,8 @@
             </p>
           </div>
         </div>
-        <button id="btnCloseRootModalHeader" aria-label="關閉視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
-          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        <button id="btnCloseRootModalHeader" type="button" autofocus aria-label="關閉視窗" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer">
+          <svg class="w-4 h-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
@@ -1168,13 +1181,13 @@
 
         <div class="grid grid-cols-2 gap-3 pt-1">
           <div>
-            <label class="block font-semibold text-slate-800 dark:text-slate-200 mb-1">
+            <label for="sliderRootThreads" class="block font-semibold text-slate-800 dark:text-slate-200 mb-1">
               平行編譯執行緒數：<span id="labelRootThreadsVal" class="font-mono text-cyan-600 dark:text-cyan-400 font-bold">8</span>
             </label>
             <input type="range" id="sliderRootThreads" min="1" max="16" value="8" class="w-full accent-cyan-500">
           </div>
           <div>
-            <label class="block font-semibold text-slate-800 dark:text-slate-200 mb-1">
+            <label for="inputRootCpuSet" class="block font-semibold text-slate-800 dark:text-slate-200 mb-1">
               CPU 核心親和力 (cpu-set)：
             </label>
             <input type="text" id="inputRootCpuSet" placeholder="例: 0-7 或 4,5,6,7" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-cyan-500">
@@ -1188,20 +1201,20 @@
       </div>
 
       <div class="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-        <button id="btnRestoreRootNow" class="text-xs text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">
+        <button id="btnRestoreRootNow" type="button" class="text-xs text-rose-600 dark:text-rose-400 hover:underline cursor-pointer">
           立即手動還原預設值
         </button>
         <div class="flex items-center gap-2">
-          <button id="btnCloseRootModal" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+          <button id="btnCloseRootModal" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
             關閉
           </button>
-          <button id="btnSaveRootConfig" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 transition-all cursor-pointer shadow-sm active:scale-95">
+          <button id="btnSaveRootConfig" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 transition-all cursor-pointer shadow-sm active:scale-95">
             啟用並儲存調校
           </button>
         </div>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <script type="module" src="./src/main.js"></script>
 </body>
