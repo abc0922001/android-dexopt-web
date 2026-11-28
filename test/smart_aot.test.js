@@ -16,7 +16,7 @@ import {
   classifySmartAotApps,
 } from '../src/smart-aot.js';
 import { parsePackageList, parseLauncherActivities, parseDumpsysPackageStream, parseUsageStats } from '../src/parser.js';
-import { AdbController } from '../src/adb-controller.js';
+import { AdbController, prepareShellArgs } from '../src/adb-controller.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -538,4 +538,140 @@ test('Regression: Smart AOT batch compilation with compilerReason cmdline or bg-
       `Smart AOT command must not combine -m and -r: ${cmd.join(' ')}`
     );
   }
+});
+
+test('prepareShellArgs quotes sh -c / su -c scripts and ~ paths while keeping bare tokens unquoted', () => {
+  const bare = prepareShellArgs(['cmd', 'package', 'compile', '-m', 'speed', '-f', 'com.example.app']);
+  assert.deepStrictEqual(bare, ['cmd', 'package', 'compile', '-m', 'speed', '-f', 'com.example.app']);
+
+  const shCmd = prepareShellArgs(['sh', '-c', 'stat -L -c "%s %n" "/data/app/~~abc/base.apk" 2>/dev/null || true']);
+  assert.strictEqual(shCmd[0], 'sh');
+  assert.strictEqual(shCmd[1], '-c');
+  assert.strictEqual(shCmd[2], `'stat -L -c "%s %n" "/data/app/~~abc/base.apk" 2>/dev/null || true'`);
+  assert.match(shCmd.join(' '), /^sh -c '.+'$/);
+
+  const suCmd = prepareShellArgs(['su', '-c', "setprop dalvik.vm.dex2oat-threads 8"]);
+  assert.strictEqual(suCmd.join(' '), "su -c 'setprop dalvik.vm.dex2oat-threads 8'");
+
+  const pathWithTilde = prepareShellArgs(['cat', '/data/app/~~abc==/base.apk']);
+  assert.strictEqual(pathWithTilde.join(' '), "cat '/data/app/~~abc==/base.apk'");
+});
+
+test('Regression: AdbController.scanApps quotes sh -c over wire, resolves HOME with MAIN action, and populates APK sizes', async () => {
+  const adb = new AdbController();
+  const wireCommands = [];
+
+  adb.adb = { close: async () => {} };
+  adb.subprocess = {
+    shellProtocol: {
+      spawnWaitText: async (cmdArray) => {
+        const wire = Array.isArray(cmdArray) ? cmdArray.join(' ') : cmdArray;
+        wireCommands.push(wire);
+
+        if (wire.startsWith('pm list packages')) {
+          return {
+            stdout: [
+              'package:/data/app/~~abc/com.example.pay-xyz==/base.apk=com.example.pay  installer=com.android.vending',
+              'package:/system/priv-app/SonyLauncher/SonyLauncher.apk=com.sonymobile.launcher',
+            ].join('\n'),
+            stderr: '',
+            exitCode: 0,
+          };
+        }
+        if (wire.startsWith('dumpsys usagestats')) {
+          return {
+            stdout: [
+              'user=0',
+              '  In-memory weekly stats',
+              '    packages',
+              '      package=com.example.pay totalTimeUsed="02:00" appLaunchCount=12',
+              '      package=com.sonymobile.launcher totalTimeUsed="06:00" appLaunchCount=29',
+              '  App Standby States:',
+              '    com.example.pay: bucket=10',
+              '    com.sonymobile.launcher: bucket=10',
+            ].join('\n'),
+            stderr: '',
+            exitCode: 0,
+          };
+        }
+        if (wire.startsWith('sh -c ')) {
+          // Verify outer sh -c argument is properly single-quoted so adbd /system/bin/sh receives entire script
+          assert.match(wire, /^sh -c '.+'$/, `sh -c script must be single-quoted on wire: ${wire}`);
+          if (wire.includes('DEXOPT_IME_DEFAULT')) {
+            assert.ok(
+              wire.includes('-a android.intent.action.MAIN -c android.intent.category.HOME'),
+              'DEXOPT_HOME probe must include -a android.intent.action.MAIN'
+            );
+            return {
+              stdout: [
+                '===DEXOPT_IME_DEFAULT===',
+                'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME',
+                '===DEXOPT_IME_LIST===',
+                'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME',
+                '===DEXOPT_HOME===',
+                'com.sonymobile.launcher/.HomeActivity',
+                '===DEXOPT_LAUNCHERS===',
+                'com.example.pay/.MainActivity',
+                'com.sonymobile.launcher/.HomeActivity',
+                '===DEXOPT_MEMINFO===',
+                'MemTotal:       7754320 kB',
+                'MemAvailable:    2400000 kB',
+                'SwapTotal:       4194304 kB',
+                'SwapFree:        1500000 kB',
+              ].join('\n'),
+              stderr: '',
+              exitCode: 0,
+            };
+          }
+          if (wire.includes('stat -L -c "%s %n"')) {
+            return {
+              stdout: [
+                '36700160 /data/app/~~abc/com.example.pay-xyz==/base.apk',
+                '20480 /data/app/~~abc/com.example.pay-xyz==/base.dm',
+                '18874368 /system/priv-app/SonyLauncher/SonyLauncher.apk',
+              ].join('\n'),
+              stderr: '',
+              exitCode: 0,
+            };
+          }
+        }
+        if (wire.startsWith('dumpsys package dexopt')) {
+          return {
+            stdout: [
+              'Dexopt state:',
+              '  [com.example.pay]',
+              '    path: /data/app/~~abc/com.example.pay-xyz==/base.apk',
+              '      arm64: [status=verify] [reason=vdex]',
+              '  [com.sonymobile.launcher]',
+              '    path: /system/priv-app/SonyLauncher/SonyLauncher.apk',
+              '      arm64: [status=speed-profile] [reason=bg-dexopt]',
+            ].join('\n'),
+            stderr: '',
+            exitCode: 0,
+          };
+        }
+        return { stdout: '', stderr: '', exitCode: 0 };
+      },
+    },
+  };
+
+  const scanRes = await adb.scanApps();
+  assert.strictEqual(scanRes.smartDeviceContext.systemRoles.defaultImePackage, 'com.google.android.inputmethod.latin');
+  assert.ok(scanRes.smartDeviceContext.systemRoles.launcherPackages.has('com.sonymobile.launcher'));
+
+  const smart = classifySmartAotApps([...scanRes.frequentlyUsed, ...scanRes.general], scanRes.smartDeviceContext);
+  const payApp = smart.items.find((i) => i.packageName === 'com.example.pay');
+  const launcherApp = smart.items.find((i) => i.packageName === 'com.sonymobile.launcher');
+
+  assert.ok(payApp);
+  assert.strictEqual(payApp.apkSizeBytes, 36700160);
+  assert.notStrictEqual(payApp.apkSizeFormatted, '體積未知');
+  assert.strictEqual(payApp.hasDmFile, true);
+
+  assert.ok(launcherApp);
+  assert.strictEqual(launcherApp.apkSizeBytes, 18874368);
+  assert.strictEqual(launcherApp.roleLabel, '預設桌面啟動器');
+  assert.strictEqual(launcherApp.recommendedFilter, 'speed');
+
+  assert.ok(wireCommands.some((w) => w.startsWith("sh -c 'stat -L -c")));
 });

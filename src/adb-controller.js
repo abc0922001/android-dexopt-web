@@ -2,6 +2,7 @@ import {
   Adb,
   AdbDaemonTransport,
   AdbSubprocessService,
+  escapeArg,
 } from '@yume-chan/adb';
 import {
   AdbDaemonWebUsbDeviceManager,
@@ -27,6 +28,28 @@ import {
   parseBatchApkStatSizes,
   parseMemInfo,
 } from './smart-aot.js';
+
+const SAFE_BARE_ARG_REGEX = /^[a-zA-Z0-9_.\-\/=+:@]+$/;
+
+/**
+ * Safely quote command array arguments for @yume-chan/adb subprocess services,
+ * which concatenate array elements with `command.join(" ")` before passing to `/system/bin/sh -c`.
+ * Bare alphanumeric/flag/path tokens remain unquoted; arguments with spaces, quotes, shell metacharacters,
+ * or `~` are single-quote escaped via `escapeArg`.
+ *
+ * @param {Array<string>|string} commandArray
+ * @returns {Array<string>|string}
+ */
+export function prepareShellArgs(commandArray) {
+  if (!Array.isArray(commandArray)) return commandArray;
+  return commandArray.map((arg) => {
+    const str = String(arg ?? '');
+    if (str.length > 0 && SAFE_BARE_ARG_REGEX.test(str)) {
+      return str;
+    }
+    return escapeArg(str);
+  });
+}
 
 /**
  * Build parameter-validated command array for AOT compilation
@@ -280,7 +303,7 @@ export class AdbController {
     if (this.isDemoMode || !this.adb) return fallback;
     try {
       const spawner = this.subprocess.shellProtocol ?? this.subprocess.noneProtocol;
-      const res = await spawner.spawnWaitText(['getprop', prop]);
+      const res = await spawner.spawnWaitText(prepareShellArgs(['getprop', prop]));
       return res.stdout ? res.stdout.trim() : (res.trim ? res.trim() : fallback);
     } catch (e) {
       return fallback;
@@ -311,7 +334,8 @@ export class AdbController {
    * Execute command via shell protocol or fallback
    */
   async exec(commandArray, { onOutput, signal } = {}) {
-    const cmdStr = Array.isArray(commandArray) ? commandArray.join(' ') : commandArray;
+    const preparedCmd = Array.isArray(commandArray) ? prepareShellArgs(commandArray) : commandArray;
+    const cmdStr = Array.isArray(preparedCmd) ? preparedCmd.join(' ') : preparedCmd;
     this.log('執行指令', cmdStr);
 
     if (this.isDemoMode) {
@@ -325,7 +349,7 @@ export class AdbController {
     const spawner = this.subprocess.shellProtocol ?? this.subprocess.noneProtocol;
 
     if (onOutput) {
-      const process = await spawner.spawn(commandArray, signal);
+      const process = await spawner.spawn(preparedCmd, signal);
       this.currentProcess = process;
       
       const readStream = async (stream, isError = false) => {
@@ -364,7 +388,7 @@ export class AdbController {
         this.currentProcess = null;
       }
     } else {
-      const result = await spawner.spawnWaitText(commandArray);
+      const result = await spawner.spawnWaitText(preparedCmd);
       return typeof result === 'string' ? { stdout: result, stderr: '', exitCode: 0 } : result;
     }
   }
@@ -426,7 +450,7 @@ export class AdbController {
         'echo "===DEXOPT_IME_LIST==="',
         'ime list -s 2>/dev/null || true',
         'echo "===DEXOPT_HOME==="',
-        'cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null || true',
+        'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null || cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null || true',
         'echo "===DEXOPT_LAUNCHERS==="',
         'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null || cmd package query-intent-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null || true',
         'echo "===DEXOPT_MEMINFO==="',
@@ -472,7 +496,7 @@ export class AdbController {
       const dirToPkgMap = new Map();
       const fileToPkgMap = new Map();
       const candidatePaths = new Set();
-      const safePathRegex = /^\/[a-zA-Z0-9_.\-\/=+:~]+$/;
+      const safePathRegex = /^\/[a-zA-Z0-9_.\-\/=+:~@%]+$/;
 
       for (const [pkg, pkgItem] of pkgMap.entries()) {
         const dexopt = dexoptMap.get(pkg);
@@ -500,9 +524,9 @@ export class AdbController {
       let combinedStatOut = '';
       const chunkSize = 30;
       for (let i = 0; i < pathList.length; i += chunkSize) {
-        const chunk = pathList.slice(i, i + chunkSize).map((p) => `'${p}'`);
+        const chunk = pathList.slice(i, i + chunkSize).map((p) => `"${p}"`);
         if (chunk.length === 0) continue;
-        const statRes = await this.exec(['sh', '-c', `stat -c "%s %n" ${chunk.join(' ')} 2>/dev/null || true`]);
+        const statRes = await this.exec(['sh', '-c', `stat -L -c "%s %n" ${chunk.join(' ')} 2>/dev/null || true`]);
         if (statRes?.stdout) {
           combinedStatOut += `${statRes.stdout}\n`;
         }
@@ -560,7 +584,7 @@ export class AdbController {
       'echo "===DEXOPT_IME_LIST==="',
       'ime list -s 2>/dev/null || true',
       'echo "===DEXOPT_HOME==="',
-      'cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null || true',
+      'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null || cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null || true',
       'echo "===DEXOPT_MEMINFO==="',
       'cat /proc/meminfo 2>/dev/null || true',
     ].join('; ');

@@ -46,8 +46,8 @@ Android 應用程式打包為 APK 時內含 Dalvik Bytecode (`.dex`)。Android R
   - 套件清單與安裝來源：`pm list packages -f -i`（不支援 `-i` 時退回 `-f`）。
   - 使用統計與待機分組：`dumpsys usagestats`。
   - 批次 Dexopt 狀態：`dumpsys package dexopt`（備援 `pm art dump` / `dumpsys package`）；單一查詢：`dumpsys package <package>`。
-  - 系統角色與記憶體水位：單次 `sh -c` 複合指令讀取 `settings get secure default_input_method`、`ime list -s`、`cmd package resolve-activity --brief -c android.intent.category.HOME`、`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER` 與 `cat /proc/meminfo`。
-  - APK 體積與 `.dm` 檢測：依已知路徑分批執行 `stat -c "%s %n"`（每批 30 筆）。
+  - 系統角色與記憶體水位：單次 `sh -c` 複合指令讀取 `settings get secure default_input_method`、`ime list -s`、`cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`、`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER` 與 `cat /proc/meminfo`。
+  - APK 體積與 `.dm` 檢測：依已知路徑分批執行 `stat -L -c "%s %n"`（每批 30 筆）。
 
 ### 智慧分級編譯（Smart Adaptive AOT）決策優先序：
 `src/smart-aot.js` 內的 `classifySmartAotApps` 依嚴格優先序決策（`everything` 與狀態判斷皆不依賴目前狀態洗牌，維持重整冪等性）：
@@ -133,7 +133,8 @@ Android 11~17 具備工作設定檔／私密空間（`user=10`），直接解析
 - `parseUsageStats` 與 `parseExtendedUsageStats` 皆須忽略 `user !== 0` 區段與行內含 `u=<非0>` / `user=<非0>` 的項目，並排除跨時區 Epoch 預設時間（`0`、`1970-01-01*`、`1969-12-31*`）。
 
 ### 規則 5：`adbd` 命令緩衝限制與非 Root 路徑讀取規範
-- `sh -c 'stat -c "%s %n" ...'` 單次參數數量嚴格限制為 `chunkSize = 30`，確保命令長度低於 `adbd` 4 KB 緩衝區上限。
+- `@yume-chan/adb` 會將陣列以 `command.join(" ")` 直接送進 `/system/bin/sh -c` 而不自動轉義引號，因此 `exec()` 必須先透過 `prepareShellArgs`（`escapeArg`）安全包裹含空白、引號、分號或 `~` 的參數；`stat` 批次路徑須在單引號 `sh -c '...'` 內改用雙引號 `"${p}"`（避免內層單引號展開膨脹超過緩衝區上限）。
+- `sh -c 'stat -L -c "%s %n" ...'` 單次參數數量嚴格限制為 `chunkSize = 30`，確保命令長度低於 `adbd` 4 KB 緩衝區上限。
 - 若裝置 SELinux 封鎖 `stat` 讀取（`apkSizeBytes === 0`），分類器必須優雅降級以動態功能 Split 數量與 `isKnownLargePackage` 判斷，不可阻塞掃描流程。
 
 ### 規則 6：原生 `<dialog>` 無障礙與雙網格測試契約
