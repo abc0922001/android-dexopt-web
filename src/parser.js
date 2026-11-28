@@ -196,6 +196,7 @@ export function parseUsageStats(text) {
   if (!text) return usageMap;
 
   const lines = text.split(/\r?\n/);
+  let currentUser = 0;
   let currentSection = 'unknown'; // 'daily' | 'weekly' | 'monthly' | 'yearly' | 'unknown'
 
   const getOrCreate = (pkg) => {
@@ -215,6 +216,28 @@ export function parseUsageStats(text) {
   };
 
   for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const standbyHeaderMatch = trimmed.match(/^(?:User\s+(\d+)\s+)?(?:App\s+Standby\s+States|Standby\s+Buckets|AppIdleHistory):/i);
+    if (standbyHeaderMatch) {
+      currentUser = standbyHeaderMatch[1] !== undefined ? parseInt(standbyHeaderMatch[1], 10) : currentUser;
+      continue;
+    }
+
+    if (!/package\s*[=:]/i.test(line)) {
+      const userHeaderMatch = line.match(/^\s{0,2}(?:user\s*=\s*(\d+)|User\s+(\d+):?)\s*$/i);
+      if (userHeaderMatch) {
+        currentUser = parseInt(userHeaderMatch[1] ?? userHeaderMatch[2], 10);
+        currentSection = 'unknown';
+        continue;
+      }
+    }
+
+    if (/^(?:Broadcast\s+response\s+stats|Carrier\s+privileged\s+apps|Settings|mHeadlessSystemApps|mPowerWhitelistedApps)\b/i.test(trimmed)) {
+      continue;
+    }
+
     // Detect interval headers in dumpsys usagestats
     if (/In-memory\s+daily\s+stats/i.test(line) || /Daily\s+stats/i.test(line)) {
       currentSection = 'daily';
@@ -227,6 +250,12 @@ export function parseUsageStats(text) {
       continue;
     } else if (/In-memory\s+yearly\s+stats/i.test(line) || /Yearly\s+stats/i.test(line)) {
       currentSection = 'yearly';
+      continue;
+    }
+
+    const inlineUserMatch = trimmed.match(/(?:^|\s)(?:u|user)=(\d+)\b/i);
+    const lineUser = inlineUserMatch ? parseInt(inlineUserMatch[1], 10) : currentUser;
+    if (lineUser !== 0) {
       continue;
     }
 

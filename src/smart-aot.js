@@ -353,18 +353,18 @@ export function parseExtendedUsageStats(text) {
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    // Detect standalone user section header (e.g. "user=10" or "User 10:")
+    // Detect standalone user section header (0~2 leading spaces, e.g. "user=10" or "  User 10:")
     const standbyHeaderMatch = trimmed.match(/^(?:User\s+(\d+)\s+)?(?:App\s+Standby\s+States|Standby\s+Buckets|AppIdleHistory):/i);
     if (standbyHeaderMatch) {
-      currentUser = standbyHeaderMatch[1] !== undefined ? parseInt(standbyHeaderMatch[1], 10) : 0;
+      currentUser = standbyHeaderMatch[1] !== undefined ? parseInt(standbyHeaderMatch[1], 10) : currentUser;
       inStandbySection = true;
       inEventsSection = false;
       currentSection = 'standby';
       continue;
     }
 
-    if (!/package\s*[=:]/i.test(trimmed)) {
-      const userHeaderMatch = trimmed.match(/^(?:user\s*=\s*(\d+)|User\s+(\d+):?)(?:\s|$)/i);
+    if (!/package\s*[=:]/i.test(line)) {
+      const userHeaderMatch = line.match(/^\s{0,2}(?:user\s*=\s*(\d+)|User\s+(\d+):?)\s*$/i);
       if (userHeaderMatch) {
         currentUser = parseInt(userHeaderMatch[1] ?? userHeaderMatch[2], 10);
         inStandbySection = false;
@@ -372,6 +372,13 @@ export function parseExtendedUsageStats(text) {
         currentSection = 'unknown';
         continue;
       }
+    }
+
+    if (/^(?:Broadcast\s+response\s+stats|Carrier\s+privileged\s+apps|Settings|mHeadlessSystemApps|mPowerWhitelistedApps)\b/i.test(trimmed)) {
+      inStandbySection = false;
+      inEventsSection = false;
+      currentSection = 'other';
+      continue;
     }
 
     // Detect section transitions

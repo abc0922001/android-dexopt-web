@@ -15,7 +15,7 @@ import {
   parseBatchApkStatSizes,
   classifySmartAotApps,
 } from '../src/smart-aot.js';
-import { parsePackageList, parseLauncherActivities, parseDumpsysPackageStream } from '../src/parser.js';
+import { parsePackageList, parseLauncherActivities, parseDumpsysPackageStream, parseUsageStats } from '../src/parser.js';
 import { AdbController } from '../src/adb-controller.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -453,4 +453,52 @@ Dexopt state:
   assert.ok(mainCode.includes('isSkipMode'), 'renderSmartAotSection must disable checkbox when effectiveMode is skip');
   assert.ok(mainCode.includes("chk.closest('.smart-aot-row')"), 'checkbox change must toggle row highlight classes');
   assert.ok(mainCode.includes('if (app && updated?.status)'), 'handleExecuteSmartAot must guard updated?.status');
+});
+
+test('Regression: 4-space indented Broadcast response stats User 10 and nested unprefixed App Standby States preserve user=0 isolation', () => {
+  const sample = `
+user=0
+  In-memory weekly stats
+    packages
+      package=com.active.main totalTimeUsed="10:00" appLaunchCount=8
+  Broadcast response stats:
+    User 10:
+      com.some.broadcast: bucket=45
+  App Standby States:
+    com.active.main: bucket=10
+  Carrier privileged apps:
+    com.carrier.helper: bucket=40
+user=10
+  App Standby States:
+    com.active.main: bucket=50
+    com.private.legacy: bucket=45
+`;
+  const { usageDetails } = parseExtendedUsageStats(sample);
+
+  assert.strictEqual(usageDetails.get('com.active.main').standbyBucket, 10);
+  assert.strictEqual(usageDetails.get('com.active.main').launchCount, 8);
+  assert.strictEqual(usageDetails.has('com.some.broadcast'), false);
+  assert.strictEqual(usageDetails.has('com.carrier.helper'), false);
+  assert.strictEqual(usageDetails.has('com.private.legacy'), false);
+});
+
+test('Regression: parseUsageStats isolates user=0 foregroundMs from user=10 and inline u=10 entries', () => {
+  const sample = `
+user=0
+  In-memory weekly stats
+    packages
+      package=com.active.main totalTimeUsed="15:00" appLaunchCount=10
+      package=com.inline.work totalTimeUsed="20:00" u=10
+user=10
+  In-memory weekly stats
+    packages
+      package=com.active.main totalTimeUsed="00:00" appLaunchCount=0
+      package=com.private.only totalTimeUsed="45:00" appLaunchCount=20
+`;
+  const usageMap = parseUsageStats(sample);
+
+  assert.ok(usageMap.has('com.active.main'));
+  assert.strictEqual(usageMap.get('com.active.main').foregroundMs, 15 * 60_000);
+  assert.strictEqual(usageMap.has('com.inline.work'), false);
+  assert.strictEqual(usageMap.has('com.private.only'), false);
 });
