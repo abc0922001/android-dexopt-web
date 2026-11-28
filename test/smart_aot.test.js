@@ -675,3 +675,232 @@ test('Regression: AdbController.scanApps quotes sh -c over wire, resolves HOME w
 
   assert.ok(wireCommands.some((w) => w.startsWith("sh -c 'stat -L -c")));
 });
+
+test('Default Smart AOT view is active on first load in index.html and main.js', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
+  const mainJs = fs.readFileSync(path.join(rootDir, 'src/main.js'), 'utf-8');
+
+  const firstPillMatch = html.match(/<div class="flex items-center gap-2[^"]*" role="tablist"[^>]*>\s*<button[^>]*data-filter="([^"]+)"[^>]*class="([^"]+)"[^>]*aria-selected="([^"]+)"/);
+  assert.ok(firstPillMatch, 'Expected filter tablist first button in index.html');
+  assert.strictEqual(firstPillMatch[1], 'smart_aot', '✨ Smart AOT must be the first filter pill');
+  assert.ok(firstPillMatch[2].includes('active'), '✨ Smart AOT pill must have active class by default');
+  assert.strictEqual(firstPillMatch[3], 'true', '✨ Smart AOT pill must have aria-selected="true" by default');
+
+  assert.match(mainJs, /currentFilter:\s*'smart_aot'/, 'state.currentFilter must default to smart_aot');
+  assert.match(mainJs, /compileSmartAotApp\(/, 'handleExecuteSmartAot must call adbController.compileSmartAotApp');
+  assert.match(mainJs, /runtimeOutcomes/, 'main.js must track smartAot.runtimeOutcomes');
+});
+
+test('Dormant bucket >= 40 without recent 7d usage, WebAPK shells, and Priority 5 ZRAM safety valve work accurately', () => {
+  const apps = [
+    {
+      packageName: 'com.taipower.mobilecounter',
+      displayName: '台電 App',
+      isSystem: false,
+      apkSizeBytes: 93 * MB,
+      foregroundMs: 241_000, // yearly historical usage
+      recentForegroundMs: 0, // 0 usage in daily/weekly
+      standbyBucket: 40,
+      status: 'verify',
+    },
+    {
+      packageName: 'com.taobao.taobao',
+      displayName: '淘寶',
+      isSystem: false,
+      apkSizeBytes: 210 * MB,
+      foregroundMs: 2_683_000, // yearly historical usage
+      recentForegroundMs: 0,
+      standbyBucket: 45,
+      status: 'everything',
+    },
+    {
+      packageName: 'com.fubon.aibank',
+      displayName: '富邦行動銀行',
+      isSystem: false,
+      apkSizeBytes: 113 * MB,
+      foregroundMs: 126_000,
+      recentForegroundMs: 126_000,
+      standbyBucket: 40,
+      status: 'verify',
+    },
+    {
+      packageName: 'org.chromium.webapk.a62431c08c239f764_v2',
+      displayName: 'Notebook PWA',
+      isSystem: false,
+      apkSizeBytes: 250 * 1024,
+      foregroundMs: 1_000,
+      recentForegroundMs: 1_000,
+      standbyBucket: 45,
+      status: 'verify',
+    },
+    {
+      packageName: 'com.google.android.apps.wallpaper',
+      displayName: 'Wallpapers',
+      isSystem: true,
+      apkSizeBytes: 22 * MB,
+      foregroundMs: 30_000,
+      recentForegroundMs: 30_000,
+      standbyBucket: 25,
+      status: 'everything',
+    },
+  ];
+
+  const highZramCtx = {
+    memInfo: parseMemInfo('MemTotal: 15925732 kB\nMemAvailable: 1985764 kB\nSwapTotal: 7962860 kB\nSwapFree: 505848 kB'),
+  };
+  assert.strictEqual(highZramCtx.memInfo.isMemorySafetyValveActive, true);
+
+  const res = classifySmartAotApps(apps, highZramCtx);
+  const taipower = res.items.find((i) => i.packageName === 'com.taipower.mobilecounter');
+  const taobao = res.items.find((i) => i.packageName === 'com.taobao.taobao');
+  const fubon = res.items.find((i) => i.packageName === 'com.fubon.aibank');
+  const webapk = res.items.find((i) => i.packageName === 'org.chromium.webapk.a62431c08c239f764_v2');
+  const wallpaper = res.items.find((i) => i.packageName === 'com.google.android.apps.wallpaper');
+
+  assert.strictEqual(taipower.recommendedFilter, 'skip');
+  assert.strictEqual(taipower.defaultChecked, false);
+
+  assert.strictEqual(taobao.recommendedFilter, 'skip');
+  assert.strictEqual(taobao.targetCompileMode, 'verify');
+  assert.strictEqual(taobao.isOverCompiled, true);
+  assert.strictEqual(taobao.defaultChecked, true);
+
+  assert.strictEqual(fubon.recommendedFilter, 'speed-profile');
+  assert.strictEqual(fubon.defaultChecked, true);
+
+  assert.strictEqual(webapk.recommendedFilter, 'skip');
+  assert.strictEqual(webapk.defaultChecked, false);
+
+  assert.strictEqual(wallpaper.recommendedFilter, 'speed-profile');
+  assert.strictEqual(wallpaper.isOverCompiled, true);
+  assert.strictEqual(wallpaper.defaultChecked, true);
+});
+
+test('AdbController.compileSmartAotApp converges all no-profile & locked scenarios in a single pass', async () => {
+  const adb = new AdbController();
+  adb.deviceInfo = { sdk: 37 };
+  adb._supportsArtService = true;
+
+  // Simulated device state per package
+  const deviceStatus = new Map([
+    ['com.small.noprofile', 'verify'],
+    ['com.large.overcompiled', 'everything'],
+    ['com.large.verify.noprof', 'verify'],
+    ['com.apex.locked', 'verify'],
+  ]);
+
+  adb.exec = async (cmd) => {
+    const joined = cmd.join(' ');
+    if (cmd[0] === 'cmd' && (cmd[1] === 'art' || cmd[1] === 'package') && cmd[2] === 'compile') {
+      const pkg = cmd[cmd.length - 1];
+      const mIdx = cmd.indexOf('-m');
+      const mode = mIdx >= 0 ? cmd[mIdx + 1] : '';
+
+      if (pkg === 'com.apex.locked') {
+        return { stdout: 'Failure\n', stderr: '', exitCode: 1 };
+      }
+      if (mode === 'speed-profile') {
+        // Simulate ArtService skipping speed-profile due to missing .prof
+        return { stdout: 'Skipped\n', stderr: '', exitCode: 0 };
+      }
+      if (mode === 'speed' || mode === 'verify' || mode === 'everything') {
+        deviceStatus.set(pkg, mode);
+        return { stdout: 'Success\n', stderr: '', exitCode: 0 };
+      }
+    }
+    if (cmd[0] === 'dumpsys' && cmd[1] === 'package') {
+      const pkg = cmd[2];
+      const st = deviceStatus.get(pkg) || 'verify';
+      return {
+        stdout: `Dexopt state:\n  [${pkg}]\n    path: /data/app/${pkg}/base.apk\n      arm64: [status=${st}] [reason=cmdline]\n`,
+        stderr: '',
+        exitCode: 0,
+      };
+    }
+    return { stdout: `ok: ${joined}`, stderr: '', exitCode: 0 };
+  };
+
+  // 1. Small/medium app without profile -> auto-upgrades to speed
+  const smallRes = await adb.compileSmartAotApp('com.small.noprofile', 'speed-profile', {
+    isLargeOrCoreProfile: false,
+    initialStatus: 'verify',
+  });
+  assert.strictEqual(smallRes.status, 'speed');
+  assert.strictEqual(smallRes.runtimeOutcome, 'upgraded_to_speed_no_profile');
+
+  // 2. Large app stuck in everything without profile -> protects ZRAM and debloats to verify
+  const largeOverRes = await adb.compileSmartAotApp('com.large.overcompiled', 'speed-profile', {
+    isLargeOrCoreProfile: true,
+    initialStatus: 'everything',
+  });
+  assert.strictEqual(largeOverRes.status, 'verify');
+  assert.strictEqual(largeOverRes.runtimeOutcome, 'debloated_awaiting_profile');
+
+  // 3. Large app already in verify without profile -> stays verify
+  const largeVerifyRes = await adb.compileSmartAotApp('com.large.verify.noprof', 'speed-profile', {
+    isLargeOrCoreProfile: true,
+    initialStatus: 'verify',
+  });
+  assert.strictEqual(largeVerifyRes.status, 'verify');
+  assert.strictEqual(largeVerifyRes.runtimeOutcome, 'awaiting_profile');
+
+  // 4. APEX/manifest locked app -> system_locked
+  const lockedRes = await adb.compileSmartAotApp('com.apex.locked', 'speed', {
+    isLargeOrCoreProfile: false,
+    initialStatus: 'verify',
+  });
+  assert.strictEqual(lockedRes.status, 'verify');
+  assert.strictEqual(lockedRes.runtimeOutcome, 'system_locked');
+
+  // Re-classify with runtimeOutcomes -> actionableCount must drop to 0
+  const apps = [
+    { packageName: 'com.small.noprofile', displayName: 'Small', isSystem: false, apkSizeBytes: 20 * MB, foregroundMs: 60_000, recentForegroundMs: 60_000, standbyBucket: 20, status: smallRes.status },
+    { packageName: 'com.large.overcompiled', displayName: 'Large Over', isSystem: false, apkSizeBytes: 200 * MB, foregroundMs: 60_000, recentForegroundMs: 60_000, standbyBucket: 20, status: largeOverRes.status },
+    { packageName: 'com.large.verify.noprof', displayName: 'Large Verify', isSystem: false, apkSizeBytes: 180 * MB, foregroundMs: 60_000, recentForegroundMs: 60_000, standbyBucket: 20, status: largeVerifyRes.status },
+    { packageName: 'com.apex.locked', displayName: 'APEX Locked', isSystem: true, isLauncherApp: true, apkSizeBytes: 10 * MB, foregroundMs: 60_000, recentForegroundMs: 60_000, standbyBucket: 10, status: lockedRes.status },
+  ];
+  const runtimeOutcomes = new Map([
+    ['com.small.noprofile', smallRes.runtimeOutcome],
+    ['com.large.overcompiled', largeOverRes.runtimeOutcome],
+    ['com.large.verify.noprof', largeVerifyRes.runtimeOutcome],
+    ['com.apex.locked', lockedRes.runtimeOutcome],
+  ]);
+
+  const after = classifySmartAotApps(apps, { runtimeOutcomes });
+  assert.strictEqual(after.summary.actionableCount, 0, 'After one Smart AOT pass, actionableCount must converge to 0');
+  assert.strictEqual(after.summary.overCompiledCount, 0);
+});
+
+test('Demo Mode single-pass Smart AOT execution reduces actionableCount to 0', async () => {
+  const adb = new AdbController();
+  await adb.enableDemoMode();
+  const demo = await adb.scanApps();
+  const apps = [...demo.frequentlyUsed, ...demo.general];
+
+  const before = classifySmartAotApps(apps, demo.smartDeviceContext);
+  assert.ok(before.summary.actionableCount > 0);
+
+  const runtimeOutcomes = new Map();
+  for (const item of before.items) {
+    if (!item.defaultChecked) continue;
+    const mode = item.targetCompileMode || item.recommendedFilter;
+    const updated = await adb.compileSmartAotApp(item.packageName, mode, {
+      isLargeOrCoreProfile: item.isLargeOrCoreProfile,
+      initialStatus: item.statusNorm,
+      appInfo: item,
+    });
+    const app = apps.find((a) => a.packageName === item.packageName);
+    if (app && updated?.status) {
+      app.status = updated.status;
+    }
+    if (updated?.runtimeOutcome) {
+      runtimeOutcomes.set(item.packageName, updated.runtimeOutcome);
+    }
+  }
+
+  const after = classifySmartAotApps(apps, {
+    ...demo.smartDeviceContext,
+    runtimeOutcomes,
+  });
+  assert.strictEqual(after.summary.actionableCount, 0, 'Demo Mode Smart AOT execution must converge to 0 actionable items in one pass');
+});

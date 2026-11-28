@@ -8,7 +8,7 @@ import { APP_VERSION, getFormattedVersion } from './version.js';
 // Application State
 const state = {
   dexoptMode: 'speed', // 'speed' | 'speed-profile' | 'everything'
-  currentFilter: 'all',        // 'all' | 'frequently_used' | 'general' | 'cannot_aot'
+  currentFilter: 'smart_aot',  // 'smart_aot' | 'all' | 'frequently_used' | 'user' | 'system' | 'general' | 'cannot_aot'
   searchQuery: '',
   sortOrder: 'default',        // 'default' | 'status_unknown_first' | 'status_speed_first' | 'name_asc' | 'usage_desc'
   compilerReason: 'default',   // 'default' | 'cmdline' | 'bg-dexopt'
@@ -47,6 +47,7 @@ const state = {
     subFilter: 'all',
     selectedPkgs: new Set(),
     overrides: new Map(),
+    runtimeOutcomes: new Map(),
   },
 };
 
@@ -721,6 +722,7 @@ function renderDisconnectedState() {
   state.smartAot.deviceContext = null;
   state.smartAot.selectedPkgs.clear();
   state.smartAot.overrides.clear();
+  state.smartAot.runtimeOutcomes.clear();
   renderHeaderConnection();
   updatePillCounts();
 
@@ -788,6 +790,7 @@ async function startAppScan() {
     };
     state.smartAot.deviceContext = classified.smartDeviceContext || adbController.lastSmartDeviceContext || null;
     state.smartAot.overrides.clear();
+    state.smartAot.runtimeOutcomes.clear();
     applySortOrder(state.sortOrder);
     recomputeSmartAot({ preserveSelection: false });
     updatePillCounts();
@@ -2903,7 +2906,11 @@ function getEffectiveSmartMode(item) {
 
 function recomputeSmartAot({ preserveSelection = false } = {}) {
   const optimizableApps = [...state.apps.frequentlyUsed, ...state.apps.general];
-  const result = classifySmartAotApps(optimizableApps, state.smartAot.deviceContext || {});
+  const deviceCtx = {
+    ...(state.smartAot.deviceContext || {}),
+    runtimeOutcomes: state.smartAot.runtimeOutcomes,
+  };
+  const result = classifySmartAotApps(optimizableApps, deviceCtx);
   state.smartAot.result = result;
 
   if (!preserveSelection) {
@@ -3070,7 +3077,15 @@ function renderSmartAotSection() {
     if (item.isSideloaded) {
       tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border border-fuchsia-500/30">側載 APK</span>`);
     }
-    if (item.isOverCompiled) {
+    if (item.runtimeOutcome === 'upgraded_to_speed_no_profile') {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30">無熱點改編 Speed</span>`);
+    } else if (item.runtimeOutcome === 'debloated_awaiting_profile') {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">已瘦身待累積熱點</span>`);
+    } else if (item.runtimeOutcome === 'awaiting_profile') {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/30">無熱點維持輕量</span>`);
+    } else if (item.runtimeOutcome === 'system_locked') {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/30">系統鎖定</span>`);
+    } else if (item.isOverCompiled) {
       tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">過度編譯待瘦身</span>`);
     } else if (item.isAlreadyOptimal && item.recommendedFilter !== 'skip') {
       tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">已達最佳狀態</span>`);
@@ -3215,6 +3230,7 @@ async function handleExecuteSmartAot() {
 
   let successCount = 0;
   let failedCount = 0;
+  let fallbackCount = 0;
   appendTerminalLog(`\n========== 開始智慧分級 AOT 批次執行 (總數: ${targets.length}) ==========\n`);
 
   if (state.rootExpert.enabled) {
@@ -3248,9 +3264,12 @@ async function handleExecuteSmartAot() {
       try {
         const compileOpts = {
           onOutput: (chunk) => appendTerminalLog(chunk),
-          skipQueryStatus: true,
+          skipQueryStatus: false,
           force: true,
           clearProfile: false, // 降級或智慧編譯一律保留既有本地 .prof 熱點
+          isLargeOrCoreProfile: Boolean(item.isLargeOrCoreProfile),
+          initialStatus: item.statusNorm || item.status,
+          safetyValveActive: Boolean(state.smartAot.result?.summary?.safetyValveActive),
           appInfo: app || item,
         };
         if (state.compilerReason && state.compilerReason !== 'default') {
@@ -3260,10 +3279,24 @@ async function handleExecuteSmartAot() {
           compileOpts.checkProfFalse = true;
         }
 
-        const updated = await adbController.compileApp(item.packageName, mode, compileOpts);
+        const updated = await adbController.compileSmartAotApp(item.packageName, mode, compileOpts);
         if (app && updated?.status) {
           app.status = updated.status;
           if (updated.reason) app.reason = updated.reason;
+          if (updated.splits) app.splits = updated.splits;
+          if (updated.secondaryDex) app.secondaryDex = updated.secondaryDex;
+          if (updated.hasSecondaryDex !== undefined) app.hasSecondaryDex = updated.hasSecondaryDex;
+          if (updated.hasOptimizableSecondaryDex !== undefined) app.hasOptimizableSecondaryDex = updated.hasOptimizableSecondaryDex;
+          if (updated.secondaryDexSummary !== undefined) app.secondaryDexSummary = updated.secondaryDexSummary;
+        }
+        if (updated?.runtimeOutcome) {
+          state.smartAot.runtimeOutcomes.set(item.packageName, updated.runtimeOutcome);
+          fallbackCount++;
+        } else {
+          state.smartAot.runtimeOutcomes.delete(item.packageName);
+        }
+        if (state.smartAot.overrides.has(item.packageName)) {
+          state.smartAot.overrides.delete(item.packageName);
         }
         successCount++;
       } catch (err) {
@@ -3273,13 +3306,15 @@ async function handleExecuteSmartAot() {
     }
 
     const wasCancelled = !state.isBatchRunning;
-    appendTerminalLog(`\n========== 智慧分級 AOT ${wasCancelled ? '已中斷' : '執行完成'} (成功: ${successCount}, 失敗: ${failedCount}) ==========\n`);
+    appendTerminalLog(`\n========== 智慧分級 AOT ${wasCancelled ? '已中斷' : '執行完成'} (成功: ${successCount}, 自動兜底/狀態收斂: ${fallbackCount}, 失敗: ${failedCount}) ==========\n`);
     if (wasCancelled) {
       showToast('智慧編譯已中斷', `已處理 ${successCount}/${targets.length} 個套件，正在同步狀態...`, 'warning');
     } else if (failedCount > 0 && successCount === 0) {
       showToast('智慧分級編譯失敗', `全數 ${failedCount} 個套件執行失敗，請開啟終端日誌檢視原因。`, 'error');
     } else if (failedCount > 0) {
       showToast('智慧分級部分完成', `已最佳化 ${successCount} 個套件（${failedCount} 個失敗）。`, 'warning');
+    } else if (fallbackCount > 0) {
+      showToast('智慧分級編譯已一次到位', `已最佳化 ${successCount} 個套件（含 ${fallbackCount} 個無熱點自動兜底／狀態收斂）。`, 'info');
     } else {
       showToast('智慧分級編譯完成', `已成功最佳化 ${successCount} 個套件。`, 'info');
     }
@@ -3351,6 +3386,7 @@ el.btnSmartRefresh?.addEventListener('click', async () => {
   if (!state.connectedDevice || state.isBatchRunning) return;
   try {
     el.btnSmartRefresh.disabled = true;
+    state.smartAot.runtimeOutcomes.clear();
     const ctx = await adbController.refreshSmartAotTelemetry();
     state.smartAot.deviceContext = ctx;
     await refreshAppStatuses('speed-profile', { isSequential: true });

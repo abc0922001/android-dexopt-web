@@ -588,6 +588,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
 
   const extendedUsageMap = deviceContext.extendedUsageMap instanceof Map ? deviceContext.extendedUsageMap : new Map();
   const apkStatMap = deviceContext.apkStatMap instanceof Map ? deviceContext.apkStatMap : new Map();
+  const runtimeOutcomes = deviceContext.runtimeOutcomes instanceof Map ? deviceContext.runtimeOutcomes : new Map();
   const quotaCap = typeof options.everythingQuotaCap === 'number'
     ? options.everythingQuotaCap
     : SMART_AOT_CONSTANTS.EVERYTHING_QUOTA_CAP;
@@ -601,14 +602,20 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     const apkStat = apkStatMap.get(pkg);
 
     const foregroundMs = typeof app.foregroundMs === 'number' ? app.foregroundMs : 0;
+    const dailyMs = typeof app.dailyMs === 'number' ? app.dailyMs : 0;
+    const weeklyMs = typeof app.weeklyMs === 'number' ? app.weeklyMs : 0;
+    const recentForegroundMs = typeof app.recentForegroundMs === 'number'
+      ? app.recentForegroundMs
+      : foregroundMs;
     const launchCount = typeof app.launchCount === 'number' ? app.launchCount : (extUsage?.launchCount || 0);
     const lastTimeUsed = app.lastTimeUsed || extUsage?.lastTimeUsed || null;
     const rawBucket = app.standbyBucket !== undefined && app.standbyBucket !== null
       ? app.standbyBucket
       : extUsage?.standbyBucket;
-    const effectiveBucket = (rawBucket !== undefined && rawBucket !== null)
+    const hasExplicitBucket = rawBucket !== undefined && rawBucket !== null;
+    const effectiveBucket = hasExplicitBucket
       ? Number(rawBucket)
-      : (foregroundMs > 0 ? 20 : 45);
+      : (recentForegroundMs > 0 ? 20 : 45);
 
     const apkSizeBytes = typeof app.apkSizeBytes === 'number' && app.apkSizeBytes > 0
       ? app.apkSizeBytes
@@ -633,14 +640,19 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     return {
       ...app,
       foregroundMs,
+      dailyMs,
+      weeklyMs,
+      recentForegroundMs,
       launchCount,
       lastTimeUsed,
+      hasExplicitBucket,
       standbyBucket: effectiveBucket,
       apkSizeBytes,
       apkSizeFormatted: formatApkSize(apkSizeBytes),
       hasKnownSize,
       splitInfo,
       hasDmFile,
+      isWebApk,
       isSideloaded,
       statusNorm,
       isUncompiled,
@@ -652,8 +664,12 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     ? deviceContext.hasAnyLaunchCount
     : enriched.some((a) => a.launchCount > 0);
 
-  // Compute top 30% (capped at 25) active frequent apps
-  const activePool = enriched.filter((a) => a.foregroundMs > 0 || a.launchCount > 0);
+  // Compute top 30% (capped at 25) active frequent apps (excluding dormant bucket >= 40 without recent 7d usage & WebAPK shells)
+  const activePool = enriched.filter((a) => {
+    if (a.isWebApk) return false;
+    if (a.hasExplicitBucket && a.standbyBucket >= 40 && a.recentForegroundMs === 0) return false;
+    return a.foregroundMs > 0 || a.launchCount > 0;
+  });
   const topFrequentLimit = Math.min(
     SMART_AOT_CONSTANTS.TOP_FREQUENT_CAP,
     Math.ceil(activePool.length * SMART_AOT_CONSTANTS.TOP_FREQUENT_PERCENTILE)
@@ -697,7 +713,9 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
          item.splitInfo.totalSplitCount >= SMART_AOT_CONSTANTS.FALLBACK_TOTAL_SPLITS_LARGE ||
          isKnownLargePackage(pkg));
 
-    const isActiveRecently = item.standbyBucket <= 30 || item.foregroundMs > 0;
+    const isActiveRecently = item.hasExplicitBucket
+      ? (item.standbyBucket <= 30 || item.recentForegroundMs > 0)
+      : (item.recentForegroundMs > 0);
 
     let roleLabel = null;
     if (isDefaultIme) roleLabel = '預設輸入法';
@@ -729,6 +747,15 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
       baseResult.recommendedFilter = 'skip';
       baseResult.isAlreadyOptimal = true;
       baseResult.reason = '系統底層背景服務（無前景互動），跳過維持現狀';
+      results.push(baseResult);
+      continue;
+    }
+
+    // Priority 0b: Chrome WebAPK shortcut shells (~300KB TWA wrappers never need/produce profiles)
+    if (item.isWebApk) {
+      baseResult.recommendedFilter = 'skip';
+      baseResult.isAlreadyOptimal = true;
+      baseResult.reason = 'Chrome WebAPK 網頁捷徑殼層（由 Chrome 引擎執行），跳過維持現狀';
       results.push(baseResult);
       continue;
     }
@@ -872,59 +899,104 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
 
   // Finalize action flags (isOverCompiled, isAlreadyOptimal, defaultChecked, targetCompileMode)
   for (const r of results) {
-    if (r.recommendedFilter === 'skip') continue;
+    const isLargeOrCoreProfile = Boolean(
+      r.isLargePackage ||
+      r.isCoreSystemProfileRole ||
+      (r.isCoreInteractiveRole && r.hasKnownSize && r.apkSizeBytes > SMART_AOT_CONSTANTS.CORE_ROLE_MAX_BYTES)
+    );
+    r.isLargeOrCoreProfile = isLargeOrCoreProfile;
+    r.runtimeOutcome = null;
 
-    if (r.recommendedFilter === 'everything') {
-      r.targetCompileMode = 'everything';
-      r.isOverCompiled = false;
-      r.isAlreadyOptimal = r.statusNorm === 'everything';
-      r.defaultChecked = !r.isAlreadyOptimal;
-      if (r.isAlreadyOptimal && !r.reason.includes('已達最佳狀態')) {
-        r.reason += '（已達最佳狀態）';
-      }
-    } else if (r.recommendedFilter === 'speed') {
-      r.targetCompileMode = 'speed';
-      if (r.statusNorm === 'speed') {
+    if (r.recommendedFilter !== 'skip') {
+      if (r.recommendedFilter === 'everything') {
+        r.targetCompileMode = 'everything';
         r.isOverCompiled = false;
-        r.isAlreadyOptimal = true;
-        r.defaultChecked = false;
-        if (!r.reason.includes('已達最佳狀態')) r.reason += '（已達最佳狀態）';
-      } else if (r.statusNorm === 'everything') {
-        if (memInfo.isMemorySafetyValveActive) {
-          r.isOverCompiled = true;
-          r.isAlreadyOptimal = false;
-          r.defaultChecked = true;
-        } else {
+        r.isAlreadyOptimal = r.statusNorm === 'everything';
+        r.defaultChecked = !r.isAlreadyOptimal;
+        if (r.isAlreadyOptimal && !r.reason.includes('已達最佳狀態')) {
+          r.reason += '（已達最佳狀態）';
+        }
+      } else if (r.recommendedFilter === 'speed') {
+        r.targetCompileMode = 'speed';
+        if (r.statusNorm === 'speed') {
           r.isOverCompiled = false;
           r.isAlreadyOptimal = true;
           r.defaultChecked = false;
-          if (!r.reason.includes('已達最佳狀態')) r.reason += '（已為 everything）';
+          if (!r.reason.includes('已達最佳狀態')) r.reason += '（已達最佳狀態）';
+        } else if (r.statusNorm === 'everything') {
+          if (memInfo.isMemorySafetyValveActive) {
+            r.isOverCompiled = true;
+            r.isAlreadyOptimal = false;
+            r.defaultChecked = true;
+          } else {
+            r.isOverCompiled = false;
+            r.isAlreadyOptimal = true;
+            r.defaultChecked = false;
+            if (!r.reason.includes('已達最佳狀態')) r.reason += '（已為 everything）';
+          }
+        } else {
+          r.isOverCompiled = false;
+          r.isAlreadyOptimal = false;
+          r.defaultChecked = true;
         }
-      } else {
-        r.isOverCompiled = false;
-        r.isAlreadyOptimal = false;
-        r.defaultChecked = true;
-      }
-    } else if (r.recommendedFilter === 'speed-profile') {
-      r.targetCompileMode = 'speed-profile';
-      const isLargeOrCoreProfile = r.isLargePackage ||
-        r.isCoreSystemProfileRole ||
-        (r.isCoreInteractiveRole && r.hasKnownSize && r.apkSizeBytes > SMART_AOT_CONSTANTS.CORE_ROLE_MAX_BYTES);
+      } else if (r.recommendedFilter === 'speed-profile') {
+        r.targetCompileMode = 'speed-profile';
 
-      if (isLargeOrCoreProfile && (r.statusNorm === 'everything' || r.statusNorm === 'speed')) {
-        r.isOverCompiled = true;
-        r.isAlreadyOptimal = false;
-        r.defaultChecked = true;
-        r.reason = `${r.reason}（目前為 ${r.statusNorm}，建議降級瘦身並保留熱點）`;
-      } else if (r.statusNorm === 'speed-profile' || (!isLargeOrCoreProfile && (r.statusNorm === 'speed' || r.statusNorm === 'everything'))) {
+        if (isLargeOrCoreProfile && (r.statusNorm === 'everything' || r.statusNorm === 'speed')) {
+          r.isOverCompiled = true;
+          r.isAlreadyOptimal = false;
+          r.defaultChecked = true;
+          r.reason = `${r.reason}（目前為 ${r.statusNorm}，建議降級瘦身並保留熱點）`;
+        } else if (!isLargeOrCoreProfile && r.statusNorm === 'everything' && memInfo.isMemorySafetyValveActive) {
+          r.isOverCompiled = true;
+          r.isAlreadyOptimal = false;
+          r.defaultChecked = true;
+          r.reason = `${r.reason}（記憶體安全閥啟動且目前為 everything，建議降級以保護 ZRAM）`;
+        } else if (r.statusNorm === 'speed-profile' || (!isLargeOrCoreProfile && (r.statusNorm === 'speed' || (r.statusNorm === 'everything' && !memInfo.isMemorySafetyValveActive)))) {
+          r.isOverCompiled = false;
+          r.isAlreadyOptimal = true;
+          r.defaultChecked = false;
+          if (!r.reason.includes('已達最佳狀態')) r.reason += '（已達最佳狀態）';
+        } else {
+          r.isOverCompiled = false;
+          r.isAlreadyOptimal = false;
+          r.defaultChecked = true;
+        }
+      }
+    }
+
+    // Apply verified runtime outcome from Smart AOT one-pass closed-loop execution
+    const rawOutcome = runtimeOutcomes.get(r.packageName);
+    const outcome = typeof rawOutcome === 'string' ? rawOutcome : rawOutcome?.outcome;
+    if (outcome) {
+      if (outcome === 'upgraded_to_speed_no_profile') {
+        r.targetCompileMode = 'speed';
         r.isOverCompiled = false;
         r.isAlreadyOptimal = true;
         r.defaultChecked = false;
-        if (!r.reason.includes('已達最佳狀態')) r.reason += '（已達最佳狀態）';
-      } else {
+        r.runtimeOutcome = outcome;
+        r.reason = '裝置尚無可用 Profile 熱點檔，已自動改用 speed 完整編譯到位（已達最佳狀態）';
+      } else if (outcome === 'debloated_awaiting_profile') {
+        r.targetCompileMode = 'verify';
         r.isOverCompiled = false;
-        r.isAlreadyOptimal = false;
-        r.defaultChecked = true;
+        r.isAlreadyOptimal = true;
+        r.defaultChecked = false;
+        r.runtimeOutcome = outcome;
+        r.reason = '已釋放過度編譯空間並重置為 verify（目前無有效熱點檔，待日常使用累積熱點後再升級）';
+      } else if (outcome === 'awaiting_profile') {
+        r.targetCompileMode = 'skip';
+        r.isOverCompiled = false;
+        r.isAlreadyOptimal = true;
+        r.defaultChecked = false;
+        r.runtimeOutcome = outcome;
+        r.reason = '裝置尚無可用 Profile 熱點檔，維持輕量狀態保護 ZRAM（待累積熱點）';
+      } else if (outcome === 'system_locked') {
+        r.targetCompileMode = 'skip';
+        r.isOverCompiled = false;
+        r.isAlreadyOptimal = true;
+        r.defaultChecked = false;
+        r.runtimeOutcome = outcome;
+        r.reason = `受系統分區／APEX 或 Manifest (useEmbeddedDex) 限制鎖定為 ${r.status}，已維持裝置允許之最佳狀態`;
       }
     }
   }

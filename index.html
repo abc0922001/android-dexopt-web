@@ -46,7 +46,7 @@
             <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Android Dexopt Studio Web
             </h1>
-            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.9.4</span>
+            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.10.0</span>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400">
             WebUSB ART AOT Compiler & Package Manager
@@ -310,11 +310,11 @@
 
       <!-- Filter Category Pills -->
       <div class="flex items-center gap-2 overflow-x-auto pb-1 text-sm no-scrollbar" role="tablist" aria-label="應用程式分類篩選">
-        <button type="button" data-filter="all" class="filter-pill active" role="tab" aria-selected="true">
-          All (<span id="countAll">0</span>)
-        </button>
-        <button type="button" data-filter="smart_aot" class="filter-pill" role="tab" aria-selected="false">
+        <button type="button" data-filter="smart_aot" class="filter-pill active" role="tab" aria-selected="true">
           ✨ Smart AOT (<span id="countSmartAot">0</span>)
+        </button>
+        <button type="button" data-filter="all" class="filter-pill" role="tab" aria-selected="false">
+          All (<span id="countAll">0</span>)
         </button>
         <button type="button" data-filter="frequently_used" class="filter-pill" role="tab" aria-selected="false">
           Frequently Used (<span id="countFrequentlyUsed">0</span>)
@@ -403,7 +403,7 @@
       <div id="appListContainer" class="hidden flex-1 space-y-8">
         
         <!-- Section: Smart Adaptive AOT Workbench -->
-        <section id="sectionSmartAot" class="hidden space-y-4">
+        <section id="sectionSmartAot" class="space-y-4">
           <!-- Summary Cards Grid -->
           <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             <!-- Memory & ZRAM Watermark Card -->
@@ -544,7 +544,7 @@
       <div class="flex items-center gap-2">
         <span class="font-semibold text-slate-600 dark:text-slate-400">Android Dexopt Studio Web</span>
         <span class="opacity-40">•</span>
-        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.9.4</span>
+        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.10.0</span>
       </div>
       <div>
         <span>純前端 WebUSB 直連 • 免安裝 ADB • 離線 PWA 支援</span>

@@ -846,7 +846,11 @@ export class AdbController {
       res = await this.exec(retryCmd, { onOutput: options.onOutput });
     }
 
-    if (res && res.exitCode !== 0 && !options.skipThrowOnError) {
+    const compileExitCode = res?.exitCode ?? 0;
+    const compileOutput = `${res?.stdout || ''}\n${res?.stderr || ''}`.trim();
+    const compileSucceeded = compileExitCode === 0;
+
+    if (!compileSucceeded && !options.skipThrowOnError) {
       const errMsg = (res.stderr || res.stdout || `Exit code ${res.exitCode}`).trim();
       throw new Error(`編譯指令執行失敗: ${errMsg}`);
     }
@@ -862,7 +866,7 @@ export class AdbController {
         options.appInfo?.secondaryDexSummary?.optimizableCount > 0 ||
         secList.some((s) => !s.isUnsupportedContext && !s.isRemoved && (force || s.status !== secFilter))
       );
-    if (autoSecondary && !splitTarget && !options.isSecondary && hasEligibleSecondaryDex) {
+    if (compileSucceeded && autoSecondary && !splitTarget && !options.isSecondary && hasEligibleSecondaryDex) {
       this.log('最佳化', `正在最佳化 [${packageName}] 之次要 DEX (--secondary-dex，模式: ${secFilter})...`);
       const secSdk = (this._supportsArtService === false) ? 33 : sdk;
       const secCmd = buildCompileCommand(packageName, {
@@ -896,15 +900,130 @@ export class AdbController {
     const dumpRes = await this.exec(['dumpsys', 'package', packageName]);
     const updated = parseSinglePackageDexopt(dumpRes.stdout, packageName);
 
-    // Safety fallback: if command execution succeeded, never degrade a valid app to N/A / no-code
-    if (updated.status === 'unknown' || updated.status === 'N/A') {
+    // Safety fallback: if command execution succeeded (and wasn't explicitly skipped), never degrade a valid app to N/A / no-code
+    const wasExplicitlySkipped = /\bskipped\b|0 packages? compiled/i.test(compileOutput);
+    if (compileSucceeded && !wasExplicitlySkipped && (updated.status === 'unknown' || updated.status === 'N/A')) {
       updated.status = filter;
       updated.reason = usesReasonFlag ? compileReason : 'cmdline';
       updated.hasCode = true;
     }
 
+    updated.compileExitCode = compileExitCode;
+    updated.compileOutput = compileOutput;
+
     this.log('完成', `[${packageName}] 已更新為 status=${updated.status} reason=${updated.reason}`);
     return updated;
+  }
+
+  /**
+   * Smart AOT single-package closed-loop execution with real status verification & one-pass fallback.
+   * Ensures executing recommended Smart AOT changes converges in a single pass without lingering items.
+   *
+   * @param {string} packageName
+   * @param {'everything'|'speed'|'speed-profile'|'verify'} targetMode
+   * @param {object} [options]
+   * @returns {Promise<object>}
+   */
+  async compileSmartAotApp(packageName, targetMode, options = {}) {
+    const isLargeOrCoreProfile = Boolean(options.isLargeOrCoreProfile);
+    const initialStatus = String(options.initialStatus || options.appInfo?.status || '').toLowerCase().trim();
+    const safetyValveActive = Boolean(options.safetyValveActive);
+
+    if (this.isDemoMode) {
+      return this._mockCompileSmartAotApp(packageName, targetMode, {
+        ...options,
+        isLargeOrCoreProfile,
+        initialStatus,
+      });
+    }
+
+    const firstRes = await this.compilePackage(packageName, {
+      ...options,
+      filter: targetMode,
+      force: true,
+      clearProfile: false,
+      skipQueryStatus: false,
+      skipThrowOnError: true,
+    });
+
+    const actualStatus = String(firstRes?.status || '').toLowerCase().trim();
+
+    if (targetMode === 'speed-profile') {
+      if (actualStatus === 'speed-profile') {
+        return { ...firstRes, finalMode: 'speed-profile', runtimeOutcome: null };
+      }
+
+      if (!isLargeOrCoreProfile) {
+        const msg = `[${packageName}] 尚無可用 Profile 熱點檔（實測狀態仍為 ${actualStatus || 'unknown'}），自動改用 speed 完整編譯到位...`;
+        this.log('智慧兜底', msg);
+        options.onOutput?.(`ℹ️ ${msg}\n`, false);
+
+        const speedRes = await this.compilePackage(packageName, {
+          ...options,
+          filter: 'speed',
+          force: true,
+          clearProfile: false,
+          forceExplicitFilter: true,
+          skipQueryStatus: false,
+          skipThrowOnError: true,
+        });
+        const speedStatus = String(speedRes?.status || '').toLowerCase().trim();
+        if (speedStatus === 'speed' || speedStatus === 'everything') {
+          return { ...speedRes, finalMode: 'speed', runtimeOutcome: 'upgraded_to_speed_no_profile' };
+        }
+        return { ...speedRes, finalMode: speedStatus || actualStatus || targetMode, runtimeOutcome: 'system_locked' };
+      }
+
+      // Large / core-profile app without usable profile: strictly protect ZRAM
+      const effectiveCurrent = (actualStatus && actualStatus !== 'unknown' && actualStatus !== 'n/a')
+        ? actualStatus
+        : initialStatus;
+
+      if (effectiveCurrent === 'everything' || effectiveCurrent === 'speed') {
+        const msg = `[${packageName}] 大型套件無有效 Profile 熱點（目前仍為 ${effectiveCurrent}），為保護 ZRAM 並恢復熱點採樣，自動降級重置為 verify...`;
+        this.log('智慧瘦身', msg);
+        options.onOutput?.(`ℹ️ ${msg}\n`, false);
+
+        const verifyRes = await this.compilePackage(packageName, {
+          ...options,
+          filter: 'verify',
+          force: true,
+          clearProfile: false,
+          forceExplicitFilter: true,
+          skipQueryStatus: false,
+          skipThrowOnError: true,
+        });
+        const verifyStatus = String(verifyRes?.status || '').toLowerCase().trim();
+        if (verifyStatus === 'verify' || verifyStatus === 'vdex') {
+          return { ...verifyRes, finalMode: 'verify', runtimeOutcome: 'debloated_awaiting_profile' };
+        }
+        return { ...verifyRes, finalMode: verifyStatus || effectiveCurrent || targetMode, runtimeOutcome: 'system_locked' };
+      }
+
+      if (effectiveCurrent === 'run-from-apk') {
+        return { ...firstRes, finalMode: 'run-from-apk', runtimeOutcome: 'system_locked' };
+      }
+
+      const waitMsg = `[${packageName}] 大型套件尚無可用 Profile 熱點，維持輕量狀態 (${effectiveCurrent || 'verify'}) 保護 ZRAM。`;
+      this.log('智慧分析', waitMsg);
+      options.onOutput?.(`ℹ️ ${waitMsg}\n`, false);
+      return { ...firstRes, finalMode: effectiveCurrent || 'verify', runtimeOutcome: 'awaiting_profile' };
+    }
+
+    // Target was everything, speed, or verify
+    const targetSatisfied =
+      (targetMode === 'everything' && actualStatus === 'everything') ||
+      (targetMode === 'speed' && (actualStatus === 'speed' || (!safetyValveActive && actualStatus === 'everything'))) ||
+      (targetMode === 'verify' && (actualStatus === 'verify' || actualStatus === 'vdex'));
+
+    if (targetSatisfied) {
+      return { ...firstRes, finalMode: actualStatus, runtimeOutcome: null };
+    }
+
+    const lockMsg = `[${packageName}] 實測狀態仍為 ${actualStatus || 'unknown'}（受系統分區／APEX 或 Manifest 限制無法變更為 ${targetMode}），已維持裝置允許之最佳狀態。`;
+    this.log('系統限制', lockMsg);
+    options.onOutput?.(`ℹ️ ${lockMsg}\n`, false);
+    return { ...firstRes, finalMode: actualStatus || targetMode, runtimeOutcome: 'system_locked' };
   }
 
   /**
@@ -1378,6 +1497,66 @@ export class AdbController {
   }
 
   /* ---------------- Mock / Demo Methods for Instant Browser Testing ---------------- */
+
+  _getDemoProfileLines(packageName) {
+    const profileApps = {
+      'com.google.android.chrome': 2840,
+      'jp.naver.line.android': 1520,
+      'com.android.chrome.beta': 1180,
+      'com.google.android.youtube': 3410,
+      'org.telegram.messenger': 890,
+      'com.google.android.gm': 1250,
+    };
+    return profileApps[packageName] || 0;
+  }
+
+  async _mockCompileSmartAotApp(packageName, targetMode, options = {}) {
+    const isLargeOrCoreProfile = Boolean(options.isLargeOrCoreProfile);
+    const initialStatus = String(options.initialStatus || options.appInfo?.status || 'verify').toLowerCase().trim();
+    const hasProfile = this._getDemoProfileLines(packageName) > 0;
+
+    if (targetMode === 'speed-profile' && !hasProfile) {
+      const skipMsg = `Compiling ${packageName} with filter=speed-profile -f ...\nSkipped: No usable profile found.\n`;
+      this.log('最佳化', `[${packageName}] (示範模式) 嘗試 speed-profile，裝置尚無可用熱點檔 (Skipped)。`);
+      options.onOutput?.(skipMsg, false);
+      await new Promise((r) => setTimeout(r, 250));
+
+      if (!isLargeOrCoreProfile) {
+        const upMsg = `[${packageName}] 尚無可用 Profile 熱點檔，自動改用 speed 完整編譯到位...`;
+        this.log('智慧兜底', upMsg);
+        options.onOutput?.(`ℹ️ ${upMsg}\n`, false);
+        const speedRes = await this._mockCompilePackage(packageName, { ...options, filter: 'speed', force: true });
+        return { ...speedRes, finalMode: 'speed', runtimeOutcome: 'upgraded_to_speed_no_profile' };
+      }
+
+      if (initialStatus === 'everything' || initialStatus === 'speed') {
+        const debloatMsg = `[${packageName}] 大型套件無有效 Profile 熱點（目前為 ${initialStatus}），自動降級重置為 verify 釋放 ZRAM...`;
+        this.log('智慧瘦身', debloatMsg);
+        options.onOutput?.(`ℹ️ ${debloatMsg}\n`, false);
+        const verifyRes = await this._mockCompilePackage(packageName, { ...options, filter: 'verify', force: true });
+        return { ...verifyRes, finalMode: 'verify', runtimeOutcome: 'debloated_awaiting_profile' };
+      }
+
+      const waitMsg = `[${packageName}] 大型套件尚無可用 Profile 熱點，維持輕量狀態 (${initialStatus || 'verify'}) 保護 ZRAM。`;
+      this.log('智慧分析', waitMsg);
+      options.onOutput?.(`ℹ️ ${waitMsg}\n`, false);
+      return {
+        status: initialStatus || 'verify',
+        reason: options.appInfo?.reason || 'vdex',
+        hasCode: true,
+        splits: options.appInfo?.splits || [],
+        secondaryDex: options.appInfo?.secondaryDex || [],
+        hasSecondaryDex: options.appInfo?.hasSecondaryDex || false,
+        hasOptimizableSecondaryDex: options.appInfo?.hasOptimizableSecondaryDex || false,
+        secondaryDexSummary: options.appInfo?.secondaryDexSummary || null,
+        finalMode: initialStatus || 'verify',
+        runtimeOutcome: 'awaiting_profile',
+      };
+    }
+
+    const res = await this._mockCompilePackage(packageName, { ...options, filter: targetMode, force: true });
+    return { ...res, finalMode: targetMode, runtimeOutcome: null };
+  }
 
   async _mockCheckAppProfile(packageName) {
     await new Promise((r) => setTimeout(r, 200));

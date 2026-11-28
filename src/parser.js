@@ -122,7 +122,14 @@ export function isNoCodeOrOverlayPackage(pkg) {
     lower.endsWith('.ctsshim') ||
     lower.includes('.ctsshim.') ||
     lower.startsWith('com.android.internal.display.cutout.emulation.') ||
-    lower.startsWith('com.android.internal.systemui.navbar.')
+    lower.startsWith('com.android.internal.systemui.navbar.') ||
+    lower.startsWith('com.google.android.trichromelibrary') ||
+    lower.endsWith('.resources') ||
+    lower.includes('.resources.') ||
+    lower === 'com.google.android.telecomresources' ||
+    lower === 'com.google.android.compos.payload' ||
+    lower.endsWith('.compos.payload') ||
+    lower === 'com.google.android.virtualmachine.res'
   );
 }
 
@@ -389,13 +396,16 @@ export function parseDumpsysPackageStream(text) {
       currentInfo.isOverlay = true;
       if (currentInfo.status === 'unknown') currentInfo.status = 'N/A';
       if (currentInfo.reason === 'unknown') currentInfo.reason = 'no-code';
-    } else if (currentInfo.inDexoptSection && currentInfo.pathCount === 0 && !currentInfo.hasPrimaryStatus) {
-      if (currentInfo.hasCode === false || isNoCodeOrOverlayPackage(currentInfo.packageName)) {
-        currentInfo.hasCode = false;
-        currentInfo.isOverlay = true;
-        currentInfo.status = 'N/A';
-        currentInfo.reason = 'no-code';
-      }
+    } else if (
+      currentInfo.inDexoptSection &&
+      currentInfo.pathCount === 0 &&
+      !currentInfo.hasPrimaryStatus &&
+      currentInfo.packageName !== 'android'
+    ) {
+      currentInfo.hasCode = false;
+      currentInfo.isOverlay = true;
+      if (currentInfo.status === 'unknown') currentInfo.status = 'N/A';
+      if (currentInfo.reason === 'unknown') currentInfo.reason = 'no-code';
     }
 
     // Summarize secondary DEX items if present
@@ -438,8 +448,13 @@ export function parseDumpsysPackageStream(text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    // Filter out non-package section blocks in dumpsys package (e.g. ContentProvider Authorities, Key Sets)
-    if (/^(?:ContentProvider Authorities|Key Set Manager|Permissions|Features|Shared users):/i.test(line.trim())) {
+    // Filter out non-package section blocks in dumpsys package (e.g. ContentProvider Authorities, Key Sets, Compiler stats)
+    if (/^(?:ContentProvider Authorities|Key Set Manager|Permissions|Features|Shared users|Compiler stats):/i.test(line.trim())) {
+      if (/^Compiler stats:/i.test(line.trim())) {
+        finalizePreviousInfo();
+        currentInfo = null;
+        inDexoptSection = false;
+      }
       inIgnoredSection = true;
       continue;
     }
@@ -797,15 +812,28 @@ export function classifyApps(packageList, usageData, launcherSet, dexoptMap, { m
   const cannotAot = [];
   const candidates = [];
 
-  const getUsageMs = (pkg) => {
-    if (!usageData) return 0;
+  const getUsageDetails = (pkg) => {
+    if (!usageData) return { foregroundMs: 0, dailyMs: 0, weeklyMs: 0, recentForegroundMs: 0 };
     if (usageData instanceof Map) {
-      return usageData.get(pkg)?.foregroundMs || 0;
+      const u = usageData.get(pkg);
+      if (!u) return { foregroundMs: 0, dailyMs: 0, weeklyMs: 0, recentForegroundMs: 0 };
+      const foregroundMs = u.foregroundMs || 0;
+      const hasGranularIntervals = (
+        u.dailyMs !== undefined ||
+        u.weeklyMs !== undefined ||
+        u.monthlyMs !== undefined ||
+        u.yearlyMs !== undefined
+      );
+      const dailyMs = u.dailyMs || 0;
+      const weeklyMs = u.weeklyMs || 0;
+      const recentForegroundMs = hasGranularIntervals ? Math.max(dailyMs, weeklyMs) : foregroundMs;
+      return { foregroundMs, dailyMs, weeklyMs, recentForegroundMs };
     }
     if (usageData instanceof Set) {
-      return usageData.has(pkg) ? 300000 : 0;
+      const ms = usageData.has(pkg) ? 300000 : 0;
+      return { foregroundMs: ms, dailyMs: 0, weeklyMs: ms, recentForegroundMs: ms };
     }
-    return 0;
+    return { foregroundMs: 0, dailyMs: 0, weeklyMs: 0, recentForegroundMs: 0 };
   };
 
   const getPriorityScore = (pkg) => {
@@ -847,7 +875,8 @@ export function classifyApps(packageList, usageData, launcherSet, dexoptMap, { m
       isNoCodeOrOverlayPackage(pkg)
     );
 
-    const foregroundMs = getUsageMs(pkg);
+    const usageDetails = getUsageDetails(pkg);
+    const foregroundMs = usageDetails.foregroundMs;
     const priorityScore = getPriorityScore(pkg);
     const isLauncherApp = launcherSet.has(pkg);
 
@@ -874,6 +903,9 @@ export function classifyApps(packageList, usageData, launcherSet, dexoptMap, { m
       isCannotAot,
       isOptimizing: false,
       foregroundMs,
+      dailyMs: usageDetails.dailyMs,
+      weeklyMs: usageDetails.weeklyMs,
+      recentForegroundMs: usageDetails.recentForegroundMs,
       priorityScore,
       usageTimeFormatted: formatUsageDuration(foregroundMs),
       isLauncherApp,

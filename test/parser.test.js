@@ -974,6 +974,64 @@ Dexopt state:
   assert.strictEqual(updated.hasOptimizableSecondaryDex, false);
 });
 
+test('parseDumpsysPackageStream marks trichromelibrary, .resources, .compos.payload, and non-android empty Dexopt blocks as no-code while ignoring Compiler stats', () => {
+  const sample = `
+Dexopt state:
+  [android]
+  [com.google.android.trichromelibrary_782700532]
+  [com.google.android.compos.payload]
+  [com.google.android.safetycenter.resources]
+    path: /apex/com.android.permission/priv-app/GoogleSafetyCenterResources@373041740/GoogleSafetyCenterResources.apk
+      arm64: [status=unknown] [reason=unknown] [primary-abi]
+        [location is none]
+  [com.google.mainline.telemetry]
+  [com.real.active.app]
+    path: /data/app/~~abc/com.real.active.app/base.apk
+      arm64: [status=speed-profile] [reason=bg-dexopt] [primary-abi]
+Compiler stats:
+  [com.real.active.app]
+     base.apk - 342
+  [com.only.in.compiler.stats]
+     base.apk - 100
+`;
+  const map = parseDumpsysPackageStream(sample);
+  assert.strictEqual(map.get('com.google.android.trichromelibrary_782700532').hasCode, false);
+  assert.strictEqual(map.get('com.google.android.compos.payload').hasCode, false);
+  assert.strictEqual(map.get('com.google.android.safetycenter.resources').hasCode, false);
+  assert.strictEqual(map.get('com.google.mainline.telemetry').hasCode, false);
+  assert.strictEqual(map.get('com.google.mainline.telemetry').status, 'N/A');
+  assert.strictEqual(map.has('android'), false);
+  assert.strictEqual(map.get('com.real.active.app').status, 'speed-profile');
+  assert.strictEqual(map.has('com.only.in.compiler.stats'), false);
+});
+
+test('classifyApps preserves dailyMs, weeklyMs, and recentForegroundMs distinct from yearly-only foregroundMs', () => {
+  const usageSample = `
+  In-memory daily stats
+    packages
+      package=com.active.today totalTimeUsed="02:00"
+  In-memory yearly stats
+    packages
+      package=com.dormant.yearly totalTimeUsed="45:00"
+`;
+  const usageMap = parseUsageStats(usageSample);
+  const pkgList = [
+    { packageName: 'com.active.today', path: '/data/app/com.active.today/base.apk', isSystem: false },
+    { packageName: 'com.dormant.yearly', path: '/data/app/com.dormant.yearly/base.apk', isSystem: false },
+  ];
+  const classified = classifyApps(pkgList, usageMap, new Set(['com.active.today', 'com.dormant.yearly']), new Map());
+  const all = [...classified.frequentlyUsed, ...classified.general];
+  const active = all.find((a) => a.packageName === 'com.active.today');
+  const dormant = all.find((a) => a.packageName === 'com.dormant.yearly');
+
+  assert.strictEqual(active.dailyMs, 120000);
+  assert.strictEqual(active.recentForegroundMs, 120000);
+  assert.strictEqual(dormant.foregroundMs, 45 * 60000);
+  assert.strictEqual(dormant.dailyMs, 0);
+  assert.strictEqual(dormant.weeklyMs, 0);
+  assert.strictEqual(dormant.recentForegroundMs, 0);
+});
+
 
 
 
