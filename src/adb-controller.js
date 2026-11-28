@@ -21,6 +21,12 @@ import {
   parseSystemDexoptProps,
   formatCpuConfigSummary,
 } from './parser.js';
+import {
+  parseCombinedSmartProbe,
+  parseExtendedUsageStats,
+  parseBatchApkStatSizes,
+  parseMemInfo,
+} from './smart-aot.js';
 
 /**
  * Build parameter-validated command array for AOT compilation
@@ -357,48 +363,197 @@ export class AdbController {
       throw new Error('未連線至裝置。');
     }
 
-    onProgress?.({ phase: 1, message: '正在讀取所有安裝套件清單 (pm list packages -f)...' });
-    this.log('掃描', '步驟 1/3: 執行 pm list packages -f');
-    const pmResult = await this.exec(['pm', 'list', 'packages', '-f']);
+    onProgress?.({ phase: 1, message: '正在讀取所有安裝套件清單與來源 (pm list packages -f -i)...' });
+    this.log('掃描', '步驟 1/4: 執行 pm list packages -f -i');
+    let pmResult = await this.exec(['pm', 'list', 'packages', '-f', '-i']);
+    if (!pmResult?.stdout || pmResult.exitCode !== 0) {
+      this.log('掃描', 'pm list packages -f -i 不支援，備援改用 pm list packages -f');
+      pmResult = await this.exec(['pm', 'list', 'packages', '-f']);
+    }
     const pkgMap = parsePackageList(pmResult.stdout);
     this.log('掃描', `發現 ${pkgMap.size} 個套件`);
 
-    onProgress?.({ phase: 2, message: '正在讀取使用統計與啟動活動資訊...' });
-    this.log('掃描', '步驟 2/3: 執行 dumpsys usagestats 與 Launcher 活動過濾');
-    
-    // Usage stats query
+    onProgress?.({ phase: 2, message: '正在讀取使用統計、待機分組與系統關鍵角色...' });
+    this.log('掃描', '步驟 2/4: 執行 dumpsys usagestats 與系統角色/記憶體複合探測');
+
+    // Usage stats query (reused for both priorityScore and Smart AOT extended metrics)
     let usageData = new Map();
+    let extendedUsageData = new Map();
+    let hasAnyLaunchCount = false;
     try {
       const usageRes = await this.exec(['dumpsys', 'usagestats']);
       usageData = parseUsageStats(usageRes.stdout);
+      const extUsage = parseExtendedUsageStats(usageRes.stdout);
+      extendedUsageData = extUsage.usageDetails;
+      hasAnyLaunchCount = extUsage.hasAnyLaunchCount;
       this.log('掃描', `常用套件統計: 找到 ${usageData.size} 個近期前景活躍應用`);
     } catch (e) {
       this.log('警告', `dumpsys usagestats 讀取失敗，將改以 Launcher 判定為主: ${e.message}`);
     }
 
-    // Launcher query
+    // Combined low-latency sh -c probe for IME, HOME Launcher, Launcher activities, and /proc/meminfo
+    let systemRoles = {
+      defaultImePackage: null,
+      enabledImePackages: new Set(),
+      launcherPackages: new Set(),
+      systemUiPackages: new Set(['com.android.systemui']),
+    };
+    let memInfo = parseMemInfo('');
     let launcherSet = new Set();
+
     try {
-      const launcherRes = await this.exec([
-        'cmd', 'package', 'query-intent-activities',
-        '-a', 'android.intent.action.MAIN',
-        '-c', 'android.intent.category.LAUNCHER',
-      ]);
-      launcherSet = parseLauncherActivities(launcherRes.stdout);
+      const probeScript = [
+        'echo "===DEXOPT_IME_DEFAULT==="',
+        'settings get secure default_input_method 2>/dev/null || true',
+        'echo "===DEXOPT_IME_LIST==="',
+        'ime list -s 2>/dev/null || true',
+        'echo "===DEXOPT_HOME==="',
+        'cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null || true',
+        'echo "===DEXOPT_LAUNCHERS==="',
+        'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null || cmd package query-intent-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null || true',
+        'echo "===DEXOPT_MEMINFO==="',
+        'cat /proc/meminfo 2>/dev/null || true',
+      ].join('; ');
+
+      const probeRes = await this.exec(['sh', '-c', probeScript]);
+      const parsedProbe = parseCombinedSmartProbe(probeRes?.stdout || '');
+      systemRoles = parsedProbe.systemRoles;
+      memInfo = parsedProbe.memInfo;
+      if (parsedProbe.launcherText) {
+        launcherSet = parseLauncherActivities(parsedProbe.launcherText);
+      }
+      if (memInfo.available) {
+        this.log('系統探測', `記憶體: ${memInfo.memTotalGbDisplay}, ZRAM 飽和度: ${memInfo.zramUsagePercent}%${memInfo.isMemorySafetyValveActive ? ' (觸發安全閥)' : ''}`);
+      }
     } catch (e) {
-      // fallback
+      this.log('警告', `系統角色與記憶體探測部分受限，已自動降級: ${e.message}`);
+    }
+
+    // Fallback Launcher query if probe produced empty launcherSet
+    if (launcherSet.size === 0) {
+      try {
+        const launcherRes = await this.exec([
+          'cmd', 'package', 'query-intent-activities',
+          '-a', 'android.intent.action.MAIN',
+          '-c', 'android.intent.category.LAUNCHER',
+        ]);
+        launcherSet = parseLauncherActivities(launcherRes.stdout);
+      } catch {
+        // fallback
+      }
     }
 
     onProgress?.({ phase: 3, message: '正在批次提取 ART Dexopt 編譯狀態 (dumpsys package dexopt)...' });
-    this.log('掃描', '步驟 3/3: 批次提取 Dexopt 狀態 (dumpsys package dexopt)');
-    
+    this.log('掃描', '步驟 3/4: 批次提取 Dexopt 狀態與 APK 體積');
+
     const dexoptMap = await this.getBatchDexoptStatusMap();
 
-    onProgress?.({ phase: 4, message: '正在分群歸類應用程式 (常用 / 一般 / 不支援 AOT)...' });
+    // Batch stat APK & .dm file sizes using known paths (chunks of 140 paths)
+    let apkStatMap = new Map();
+    try {
+      const dirToPkgMap = new Map();
+      const fileToPkgMap = new Map();
+      const candidatePaths = new Set();
+      const safePathRegex = /^\/[a-zA-Z0-9_.\-\/=+:~]+$/;
+
+      for (const [pkg, pkgItem] of pkgMap.entries()) {
+        const dexopt = dexoptMap.get(pkg);
+        if (pkgItem.apkDir) {
+          dirToPkgMap.set(pkgItem.apkDir, pkg);
+        }
+        const addPath = (p) => {
+          if (p && safePathRegex.test(p)) {
+            candidatePaths.add(p);
+            fileToPkgMap.set(p, pkg);
+          }
+        };
+        addPath(dexopt?.baseApkPath || pkgItem.path);
+        if (dexopt?.splits && Array.isArray(dexopt.splits)) {
+          for (const s of dexopt.splits) {
+            addPath(s.path);
+          }
+        }
+        if (!pkgItem.isSystem && pkgItem.apkDir) {
+          addPath(`${pkgItem.apkDir}/base.dm`);
+        }
+      }
+
+      const pathList = Array.from(candidatePaths);
+      let combinedStatOut = '';
+      const chunkSize = 140;
+      for (let i = 0; i < pathList.length; i += chunkSize) {
+        const chunk = pathList.slice(i, i + chunkSize).map((p) => `'${p}'`);
+        if (chunk.length === 0) continue;
+        const statRes = await this.exec(['sh', '-c', `stat -c "%s %n" ${chunk.join(' ')} 2>/dev/null || true`]);
+        if (statRes?.stdout) {
+          combinedStatOut += `${statRes.stdout}\n`;
+        }
+      }
+      apkStatMap = parseBatchApkStatSizes(combinedStatOut, dirToPkgMap, fileToPkgMap);
+      this.log('掃描', `已取得 ${apkStatMap.size} 個套件的 APK 體積與 .dm 資訊`);
+    } catch (e) {
+      this.log('警告', `APK 體積批次讀取受限，將改採 Split 結構與特徵啟發式判斷: ${e.message}`);
+    }
+
+    onProgress?.({ phase: 4, message: '正在分群歸類與智慧分級運算...' });
     const classified = classifyApps(Array.from(pkgMap.values()), usageData, launcherSet, dexoptMap);
-    
+
+    const attachSmartFields = (app) => {
+      const ext = extendedUsageData.get(app.packageName);
+      const statInfo = apkStatMap.get(app.packageName);
+      app.launchCount = ext?.launchCount || 0;
+      app.lastTimeUsed = ext?.lastTimeUsed || null;
+      app.standbyBucket = ext?.standbyBucket ?? null;
+      app.apkSizeBytes = statInfo?.apkSizeBytes || 0;
+      app.hasDmFile = Boolean(statInfo?.hasDmFile || app.hasDmHint);
+    };
+
+    classified.frequentlyUsed.forEach(attachSmartFields);
+    classified.general.forEach(attachSmartFields);
+    classified.cannotAot.forEach(attachSmartFields);
+
+    this.lastSmartDeviceContext = {
+      memInfo,
+      systemRoles,
+      hasAnyLaunchCount,
+    };
+
     this.log('掃描完成', `常用: ${classified.frequentlyUsed.length}, 一般: ${classified.general.length}, 不支援: ${classified.cannotAot.length}`);
-    return classified;
+    return {
+      ...classified,
+      smartDeviceContext: this.lastSmartDeviceContext,
+    };
+  }
+
+  /**
+   * Refresh memory/ZRAM watermark and system roles for Smart AOT Workbench
+   */
+  async refreshSmartAotTelemetry() {
+    if (this.isDemoMode) {
+      const demo = await this._getDemoApps({});
+      return demo.smartDeviceContext;
+    }
+    if (!this.adb) {
+      throw new Error('未連線至裝置。');
+    }
+    const probeScript = [
+      'echo "===DEXOPT_IME_DEFAULT==="',
+      'settings get secure default_input_method 2>/dev/null || true',
+      'echo "===DEXOPT_IME_LIST==="',
+      'ime list -s 2>/dev/null || true',
+      'echo "===DEXOPT_HOME==="',
+      'cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null || true',
+      'echo "===DEXOPT_MEMINFO==="',
+      'cat /proc/meminfo 2>/dev/null || true',
+    ].join('; ');
+    const probeRes = await this.exec(['sh', '-c', probeScript]);
+    const parsedProbe = parseCombinedSmartProbe(probeRes?.stdout || '');
+    this.lastSmartDeviceContext = {
+      ...(this.lastSmartDeviceContext || {}),
+      memInfo: parsedProbe.memInfo,
+      systemRoles: parsedProbe.systemRoles,
+    };
+    return this.lastSmartDeviceContext;
   }
 
   /**
@@ -619,11 +774,14 @@ export class AdbController {
     // Auto-compile secondary DEX if optimizable or upgradable items exist (Issue #9 Problem 2)
     const autoSecondary = options.autoSecondaryDex !== false;
     const secList = options.appInfo?.secondaryDex || [];
-    const secFilter = filter === 'everything' ? 'everything' : 'speed';
-    const hasEligibleSecondaryDex =
-      options.appInfo?.hasOptimizableSecondaryDex ||
-      options.appInfo?.secondaryDexSummary?.optimizableCount > 0 ||
-      secList.some((s) => !s.isUnsupportedContext && !s.isRemoved && (force || s.status !== secFilter));
+    const secFilter = filter === 'everything' ? 'everything' : (filter === 'verify' ? 'verify' : 'speed');
+    const hasEligibleSecondaryDex = filter === 'verify'
+      ? secList.some((s) => !s.isUnsupportedContext && !s.isRemoved && s.status && s.status !== 'verify' && s.status !== 'unknown')
+      : (
+        options.appInfo?.hasOptimizableSecondaryDex ||
+        options.appInfo?.secondaryDexSummary?.optimizableCount > 0 ||
+        secList.some((s) => !s.isUnsupportedContext && !s.isRemoved && (force || s.status !== secFilter))
+      );
     if (autoSecondary && !splitTarget && !options.isSecondary && hasEligibleSecondaryDex) {
       this.log('最佳化', `正在最佳化 [${packageName}] 之次要 DEX (--secondary-dex，模式: ${secFilter})...`);
       const secSdk = (this._supportsArtService === false) ? 33 : sdk;
@@ -1283,13 +1441,19 @@ export class AdbController {
     onProgress?.({ phase: 2, message: '正在整理分類...' });
     await new Promise((r) => setTimeout(r, 200));
 
-    // High quality demo data faithfully reflecting the screenshots and Issue #9 scenarios
+    // High quality demo data faithfully reflecting the screenshots, Issue #9, and Smart Adaptive AOT scenarios
+    const MB = 1024 * 1024;
     const frequentlyUsed = [
       {
         packageName: 'com.google.android.chrome',
         displayName: 'Google Chrome',
         path: '/data/app/com.google.android.chrome/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 185 * MB,
+        foregroundMs: 9900000,
+        launchCount: 42,
+        standbyBucket: 10,
         status: 'speed-profile',
         reason: 'bg-dexopt',
         hasCode: true,
@@ -1310,6 +1474,11 @@ export class AdbController {
         displayName: 'LINE',
         path: '/data/app/jp.naver.line.android/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 240 * MB,
+        foregroundMs: 5400000,
+        launchCount: 68,
+        standbyBucket: 10,
         status: 'speed-profile',
         reason: 'bg-dexopt',
         hasCode: true,
@@ -1354,6 +1523,11 @@ export class AdbController {
         displayName: 'Lunch Chrome',
         path: '/data/app/com.android.chrome.beta/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 172 * MB,
+        foregroundMs: 3240000,
+        launchCount: 15,
+        standbyBucket: 20,
         status: 'speed-profile',
         reason: 'bg-dexopt',
         hasCode: true,
@@ -1374,6 +1548,11 @@ export class AdbController {
         displayName: 'YouTube',
         path: '/data/app/com.google.android.youtube/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 162 * MB,
+        foregroundMs: 2880000,
+        launchCount: 24,
+        standbyBucket: 10,
         status: 'speed-profile',
         reason: 'bg-dexopt',
         hasCode: true,
@@ -1401,6 +1580,11 @@ export class AdbController {
         displayName: 'Google Maps',
         path: '/data/app/com.google.android.apps.maps/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 168 * MB,
+        foregroundMs: 2100000,
+        launchCount: 19,
+        standbyBucket: 10,
         status: 'speed',
         reason: 'cmdline',
         hasCode: true,
@@ -1418,6 +1602,11 @@ export class AdbController {
         displayName: 'Telegram',
         path: '/data/app/org.telegram.messenger/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 84 * MB,
+        foregroundMs: 1320000,
+        launchCount: 28,
+        standbyBucket: 10,
         status: 'speed-profile',
         reason: 'bg-dexopt',
         hasCode: true,
@@ -1430,14 +1619,139 @@ export class AdbController {
         priorityScore: 1.54,
         rankingScore: 1.89,
       },
+      {
+        packageName: 'tw.com.jkos.street',
+        displayName: '街口支付',
+        path: '/data/app/tw.com.jkos.street/base.apk',
+        isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 38 * MB,
+        foregroundMs: 252000,
+        launchCount: 18,
+        standbyBucket: 10,
+        status: 'verify',
+        reason: 'install',
+        hasCode: true,
+        hasProfile: undefined,
+        profileLines: 0,
+        overrideMode: undefined,
+        isCannotAot: false,
+        tier: 'frequently_used',
+        usageTimeFormatted: '4m',
+        priorityScore: 1.35,
+        rankingScore: 1.70,
+        splits: [
+          { name: 'split_config.arm64_v8a.apk', status: 'verify' },
+          { name: 'split_config.zh.apk', status: 'verify' },
+        ],
+      },
+      {
+        packageName: 'moe.shizuku.privileged.api',
+        displayName: 'Shizuku',
+        path: '/data/app/moe.shizuku.privileged.api/base.apk',
+        isSystem: false,
+        installerPackageName: null,
+        apkSizeBytes: 8.5 * MB,
+        foregroundMs: 240000,
+        launchCount: 6,
+        standbyBucket: 20,
+        status: 'verify',
+        reason: 'install',
+        hasCode: true,
+        hasProfile: undefined,
+        profileLines: 0,
+        overrideMode: undefined,
+        isCannotAot: false,
+        tier: 'frequently_used',
+        usageTimeFormatted: '4m',
+        priorityScore: 1.15,
+        rankingScore: 1.50,
+      },
     ];
 
     const general = [
+      {
+        packageName: 'com.google.android.inputmethod.latin',
+        displayName: 'Gboard 輸入法',
+        path: '/system/app/LatinIMEGooglePrebuilt/LatinIMEGooglePrebuilt.apk',
+        isSystem: true,
+        apkSizeBytes: 68 * MB,
+        foregroundMs: 0,
+        launchCount: 0,
+        standbyBucket: 10,
+        status: 'speed-profile',
+        reason: 'bg-dexopt',
+        hasCode: true,
+        hasProfile: undefined,
+        profileLines: 0,
+        overrideMode: undefined,
+        isCannotAot: false,
+        tier: 'general',
+      },
+      {
+        packageName: 'com.google.android.apps.nexuslauncher',
+        displayName: 'Pixel Launcher',
+        path: '/system/priv-app/NexusLauncherRelease/NexusLauncherRelease.apk',
+        isSystem: true,
+        apkSizeBytes: 28 * MB,
+        foregroundMs: 1800000,
+        launchCount: 95,
+        standbyBucket: 10,
+        status: 'speed',
+        reason: 'cmdline',
+        hasCode: true,
+        hasProfile: undefined,
+        profileLines: 0,
+        overrideMode: undefined,
+        isCannotAot: false,
+        tier: 'general',
+      },
+      {
+        packageName: 'com.google.android.gms',
+        displayName: 'Google Play Services',
+        path: '/system/priv-app/GmsCore/GmsCore.apk',
+        isSystem: true,
+        apkSizeBytes: 215 * MB,
+        foregroundMs: 0,
+        launchCount: 0,
+        standbyBucket: 5,
+        status: 'speed-profile',
+        reason: 'bg-dexopt',
+        hasCode: true,
+        hasProfile: undefined,
+        profileLines: 0,
+        overrideMode: undefined,
+        isCannotAot: false,
+        tier: 'general',
+      },
+      {
+        packageName: 'com.promo.unused.shop',
+        displayName: '冷門購物優惠',
+        path: '/data/app/com.promo.unused.shop/base.apk',
+        isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 42 * MB,
+        foregroundMs: 0,
+        launchCount: 0,
+        standbyBucket: 45,
+        status: 'everything',
+        reason: 'cmdline',
+        hasCode: true,
+        hasProfile: undefined,
+        profileLines: 0,
+        overrideMode: undefined,
+        isCannotAot: false,
+        tier: 'general',
+      },
       {
         packageName: 'android.soiemanann',
         displayName: 'Aniaon App',
         path: '/system/priv-app/Aniaon/base.apk',
         isSystem: true,
+        apkSizeBytes: 12 * MB,
+        foregroundMs: 0,
+        launchCount: 0,
+        standbyBucket: 40,
         status: 'verify',
         reason: 'vdex',
         hasCode: true,
@@ -1452,6 +1766,10 @@ export class AdbController {
         displayName: 'Android Irmx',
         path: '/system/app/Irmx/base.apk',
         isSystem: true,
+        apkSizeBytes: 9 * MB,
+        foregroundMs: 0,
+        launchCount: 0,
+        standbyBucket: 45,
         status: 'verify',
         reason: 'vdex',
         hasCode: true,
@@ -1466,6 +1784,11 @@ export class AdbController {
         displayName: 'Settings',
         path: '/system/priv-app/Settings/Settings.apk',
         isSystem: true,
+        isLauncherApp: true,
+        apkSizeBytes: 34 * MB,
+        foregroundMs: 360000,
+        launchCount: 12,
+        standbyBucket: 20,
         status: 'verify',
         reason: 'vdex',
         hasCode: true,
@@ -1480,6 +1803,11 @@ export class AdbController {
         displayName: 'Calculator',
         path: '/system/app/Calculator/Calculator.apk',
         isSystem: true,
+        isLauncherApp: true,
+        apkSizeBytes: 11 * MB,
+        foregroundMs: 120000,
+        launchCount: 8,
+        standbyBucket: 20,
         status: 'verify',
         reason: 'vdex',
         hasCode: true,
@@ -1494,6 +1822,11 @@ export class AdbController {
         displayName: 'Google Calendar',
         path: '/data/app/com.google.android.calendar/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 44 * MB,
+        foregroundMs: 300000,
+        launchCount: 10,
+        standbyBucket: 20,
         status: 'verify',
         reason: 'vdex',
         hasCode: true,
@@ -1508,6 +1841,11 @@ export class AdbController {
         displayName: 'Gmail',
         path: '/data/app/com.google.android.gm/base.apk',
         isSystem: false,
+        installerPackageName: 'com.android.vending',
+        apkSizeBytes: 76 * MB,
+        foregroundMs: 600000,
+        launchCount: 14,
+        standbyBucket: 20,
         status: 'speed-profile',
         reason: 'bg-dexopt',
         hasCode: true,
@@ -1544,10 +1882,29 @@ export class AdbController {
       },
     ];
 
+    const smartDeviceContext = {
+      memInfo: parseMemInfo([
+        'MemTotal:       12288000 kB',
+        'MemAvailable:    5800000 kB',
+        'SwapTotal:       6144000 kB',
+        'SwapFree:        2580480 kB',
+      ].join('\n')),
+      systemRoles: {
+        defaultImePackage: 'com.google.android.inputmethod.latin',
+        enabledImePackages: new Set(['com.google.android.inputmethod.latin']),
+        launcherPackages: new Set(['com.google.android.apps.nexuslauncher']),
+        systemUiPackages: new Set(['com.android.systemui']),
+      },
+      hasAnyLaunchCount: true,
+    };
+
+    this.lastSmartDeviceContext = smartDeviceContext;
+
     return {
       frequentlyUsed,
       general,
       cannotAot,
+      smartDeviceContext,
     };
   }
 }

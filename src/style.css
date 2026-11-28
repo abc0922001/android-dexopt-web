@@ -100,6 +100,38 @@
   font-weight: 600;
 }
 
+.smart-subfilter-pill {
+  padding: 5px 12px;
+  border-radius: 9999px;
+  white-space: nowrap;
+  font-weight: 500;
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  color: #475569;
+  transition: all 0.15s ease-in-out;
+  cursor: pointer;
+}
+
+:is(.dark .smart-subfilter-pill) {
+  border-color: #334155;
+  background-color: #0f172a;
+  color: #cbd5e1;
+}
+
+.smart-subfilter-pill.active {
+  background-color: #cffafe;
+  border-color: #0891b2;
+  color: #155e75;
+  font-weight: 600;
+}
+
+:is(.dark .smart-subfilter-pill.active) {
+  background-color: #083344;
+  border-color: #06b6d4;
+  color: #a5f3fc;
+  font-weight: 600;
+}
+
 /* Responsive App Card layout with Container Queries */
 .app-card {
   container-type: inline-size;

@@ -46,7 +46,7 @@
             <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Android Dexopt Studio Web
             </h1>
-            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.8.0</span>
+            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.9.0</span>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400">
             WebUSB ART AOT Compiler & Package Manager
@@ -313,6 +313,9 @@
         <button type="button" data-filter="all" class="filter-pill active" role="tab" aria-selected="true">
           All (<span id="countAll">0</span>)
         </button>
+        <button type="button" data-filter="smart_aot" class="filter-pill" role="tab" aria-selected="false">
+          ✨ Smart AOT (<span id="countSmartAot">0</span>)
+        </button>
         <button type="button" data-filter="frequently_used" class="filter-pill" role="tab" aria-selected="false">
           Frequently Used (<span id="countFrequentlyUsed">0</span>)
         </button>
@@ -399,6 +402,107 @@
       <!-- App Lists Container -->
       <div id="appListContainer" class="hidden flex-1 space-y-8">
         
+        <!-- Section: Smart Adaptive AOT Workbench -->
+        <section id="sectionSmartAot" class="hidden space-y-4">
+          <!-- Summary Cards Grid -->
+          <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <!-- Memory & ZRAM Watermark Card -->
+            <div class="col-span-2 md:col-span-3 lg:col-span-1 bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800/80 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between gap-2">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">RAM / ZRAM 水位</span>
+                <span id="smartMemTotalLabel" class="text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200">未知</span>
+              </div>
+              <div class="flex items-baseline justify-between">
+                <span id="smartZramPercent" class="text-lg font-mono font-bold text-cyan-600 dark:text-cyan-400">0%</span>
+                <span id="smartSafetyValveBadge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">安全閥已啟動</span>
+              </div>
+              <progress id="smartZramBar" max="100" value="0" aria-label="ZRAM 飽和度" class="batch-progress block w-full h-1.5 rounded-full overflow-hidden"></progress>
+            </div>
+
+            <!-- everything Count -->
+            <div class="bg-white dark:bg-[#131d2e] border border-purple-500/30 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between">
+              <span class="text-[11px] font-semibold text-purple-600 dark:text-purple-400 font-mono">everything (配額)</span>
+              <div class="flex items-baseline gap-1 mt-1">
+                <span id="smartCountEverything" class="text-xl font-mono font-bold text-slate-900 dark:text-white">0</span>
+                <span class="text-xs font-mono text-slate-400">/ 8</span>
+              </div>
+              <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">短時高頻 / 側載</span>
+            </div>
+
+            <!-- speed Count -->
+            <div class="bg-white dark:bg-[#131d2e] border border-cyan-500/30 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between">
+              <span class="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 font-mono">speed</span>
+              <span id="smartCountSpeed" class="text-xl font-mono font-bold text-slate-900 dark:text-white mt-1">0</span>
+              <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">核心互動 / 輕量高頻</span>
+            </div>
+
+            <!-- speed-profile Count -->
+            <div class="bg-white dark:bg-[#131d2e] border border-emerald-500/30 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between">
+              <span class="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 font-mono">speed-profile</span>
+              <span id="smartCountSpeedProfile" class="text-xl font-mono font-bold text-slate-900 dark:text-white mt-1">0</span>
+              <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">大型主力 / 日常活躍</span>
+            </div>
+
+            <!-- Over-compiled De-bloat Count -->
+            <div class="bg-white dark:bg-[#131d2e] border border-amber-500/40 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between">
+              <span class="text-[11px] font-semibold text-amber-600 dark:text-amber-400">過度編譯待瘦身</span>
+              <span id="smartCountOverCompiled" class="text-xl font-mono font-bold text-amber-600 dark:text-amber-300 mt-1">0</span>
+              <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">降級回收 RAM/ZRAM</span>
+            </div>
+
+            <!-- skip Count -->
+            <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800/80 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between">
+              <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 font-mono">skip</span>
+              <span id="smartCountSkip" class="text-xl font-mono font-bold text-slate-700 dark:text-slate-300 mt-1">0</span>
+              <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">冷門 / 系統背景</span>
+            </div>
+          </div>
+
+          <!-- Safety Valve Warning Banner (shown when MemTotal <= 8GB or ZRAM > 85%) -->
+          <div id="smartSafetyValveBanner" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+            <svg class="w-4 h-4 text-amber-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+            <span id="smartSafetyValveText">偵測到裝置記憶體水位偏高，已自動將 everything 降級為 speed 以保護 ZRAM。</span>
+          </div>
+
+          <!-- Workbench Toolbar -->
+          <div class="bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800/80 rounded-2xl p-3.5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <!-- Sub-filter Pills -->
+            <div class="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 no-scrollbar text-xs">
+              <button type="button" data-smart-subfilter="all" class="smart-subfilter-pill active">全部</button>
+              <button type="button" data-smart-subfilter="actionable" class="smart-subfilter-pill">建議變更</button>
+              <button type="button" data-smart-subfilter="everything" class="smart-subfilter-pill">everything</button>
+              <button type="button" data-smart-subfilter="speed" class="smart-subfilter-pill">speed</button>
+              <button type="button" data-smart-subfilter="speed-profile" class="smart-subfilter-pill">speed-profile</button>
+              <button type="button" data-smart-subfilter="debloat" class="smart-subfilter-pill">降級瘦身</button>
+              <button type="button" data-smart-subfilter="skip" class="smart-subfilter-pill">skip</button>
+            </div>
+
+            <!-- Selection & Execute Actions -->
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <button id="btnSmartSelectRecommended" type="button" class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium cursor-pointer transition-colors">
+                勾選推薦變更
+              </button>
+              <button id="btnSmartSelectVisible" type="button" class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium cursor-pointer transition-colors">
+                全選當前
+              </button>
+              <button id="btnSmartClearSelection" type="button" class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium cursor-pointer transition-colors">
+                取消全選
+              </button>
+              <button id="btnSmartRefresh" type="button" class="px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 font-semibold cursor-pointer transition-colors">
+                重新整理分析
+              </button>
+              <button id="btnExecuteSmartAot" type="button" class="px-4 py-2 rounded-xl font-semibold text-slate-950 bg-gradient-to-r from-cyan-400 to-teal-400 hover:from-cyan-300 hover:to-teal-300 shadow-sm shadow-cyan-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">
+                <span>⚡ 執行已勾選智慧編譯 (<span id="smartSelectedExecCount">0</span>)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Smart AOT High-Density List -->
+          <div id="smartAotList" class="space-y-2.5">
+            <!-- Smart AOT Rows inserted here -->
+          </div>
+        </section>
+
         <!-- Section: Applications (Unified Grid for optimizable apps) -->
         <section id="sectionApps" class="space-y-3">
           <div class="flex items-center justify-between">
@@ -440,7 +544,7 @@
       <div class="flex items-center gap-2">
         <span class="font-semibold text-slate-600 dark:text-slate-400">Android Dexopt Studio Web</span>
         <span class="opacity-40">•</span>
-        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.8.0</span>
+        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.9.0</span>
       </div>
       <div>
         <span>純前端 WebUSB 直連 • 免安裝 ADB • 離線 PWA 支援</span>

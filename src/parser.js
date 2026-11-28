@@ -16,19 +16,26 @@ export function parsePackageList(text) {
   if (!text) return result;
 
   const lines = text.split(/\r?\n/);
-  const regex = /^package:(?<path>.+?)=(?<pkg>[a-zA-Z0-9_\.]+)$/;
+  const regex = /^package:(?<path>.+?)=(?<pkg>[a-zA-Z0-9_\.]+)(?:\s+installer=(?<installer>\S+))?$/;
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const match = trimmed.match(regex);
     if (match && match.groups) {
-      const { path, pkg } = match.groups;
+      const { path, pkg, installer } = match.groups;
       const isSystem = !path.startsWith('/data/app/') && !path.startsWith('/data/user/');
+      const lastSlash = path.lastIndexOf('/');
+      const apkDir = lastSlash > 0 ? path.slice(0, lastSlash) : '';
+      const installerPackageName = installer === undefined
+        ? undefined
+        : (installer === 'null' ? null : installer);
       result.set(pkg, {
         packageName: pkg,
         path,
+        apkDir,
         isSystem,
+        installerPackageName,
       });
     }
   }
@@ -310,7 +317,7 @@ export function parseLauncherActivities(text) {
                      line.match(/(?:^|\s+)([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\/[a-zA-Z0-9_\.\$]+/);
     if (pkgMatch && pkgMatch[1]) {
       const p = pkgMatch[1];
-      if (p.includes('.') && !p.startsWith('android.intent') && !p.startsWith('http')) {
+      if (p.includes('.') && !p.startsWith('android.intent') && !p.startsWith('http') && p !== 'android') {
         launcherPkgs.add(p);
       }
     }
@@ -385,6 +392,8 @@ export function parseDumpsysPackageStream(text) {
         hasCode: true,
         isOverlay: false,
         hasPrimaryStatus: false,
+        hasDmHint: false,
+        baseApkPath: null,
         pathCount: 0,
         inDexoptSection: false,
         splits: [],
@@ -467,6 +476,8 @@ export function parseDumpsysPackageStream(text) {
       };
       if (isSplit) {
         currentInfo.splits.push(currentSubItem);
+      } else if (!currentInfo.baseApkPath) {
+        currentInfo.baseApkPath = p;
       }
       continue;
     }
@@ -548,8 +559,14 @@ export function parseDumpsysPackageStream(text) {
         if (lineReason && (!currentInfo.hasPrimaryReason || currentInfo.reason === 'unknown')) {
           currentInfo.reason = lineReason;
           currentInfo.hasPrimaryReason = true;
+          if (lineReason.toLowerCase().includes('dm')) {
+            currentInfo.hasDmHint = true;
+          }
         }
       }
+    }
+    if (line.includes('install-dm') || line.includes('.dm')) {
+      currentInfo.hasDmHint = true;
     }
   }
 
@@ -814,6 +831,10 @@ export function classifyApps(packageList, usageData, launcherSet, dexoptMap, { m
       packageName: pkg,
       displayName: formatDisplayName(pkg),
       path: pkgItem.path,
+      apkDir: pkgItem.apkDir || '',
+      baseApkPath: dexopt.baseApkPath || pkgItem.path,
+      installerPackageName: pkgItem.installerPackageName,
+      hasDmHint: Boolean(dexopt.hasDmHint),
       isSystem: pkgItem.isSystem,
       status: isCannotAot && dexopt.status === 'unknown' ? 'N/A' : dexopt.status,
       reason: isCannotAot && dexopt.reason === 'unknown' ? 'no-code' : dexopt.reason,

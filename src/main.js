@@ -1,6 +1,7 @@
 import { AdbController } from './adb-controller.js';
 import { getAppIcon, ICONS, createGoogleSearchLink, escapeHtml } from './icons.js';
-import { sortApps, formatCpuConfigSummary, parseSystemDexoptProps } from './parser.js';
+import { sortApps, formatCpuConfigSummary, parseSystemDexoptProps, formatUsageDuration } from './parser.js';
+import { classifySmartAotApps, formatApkSize } from './smart-aot.js';
 import { AotQueueManager } from './queue-manager.js';
 import { APP_VERSION, getFormattedVersion } from './version.js';
 
@@ -40,6 +41,13 @@ const state = {
   pendingForceStop: null, // null | { mode: 'single', packageName, displayName } | { mode: 'batch' }
   logDrawerOpen: false,
   logs: [],
+  smartAot: {
+    result: null,
+    deviceContext: null,
+    subFilter: 'all',
+    selectedPkgs: new Set(),
+    overrides: new Map(),
+  },
 };
 
 // UI Elements
@@ -204,11 +212,33 @@ const el = {
   filterPills: document.querySelectorAll('.filter-pill'),
 
   countAll: document.getElementById('countAll'),
+  countSmartAot: document.getElementById('countSmartAot'),
   countFrequentlyUsed: document.getElementById('countFrequentlyUsed'),
   countUser: document.getElementById('countUser'),
   countSystem: document.getElementById('countSystem'),
   countGeneral: document.getElementById('countGeneral'),
   countCannotAot: document.getElementById('countCannotAot'),
+
+  sectionSmartAot: document.getElementById('sectionSmartAot'),
+  smartMemTotalLabel: document.getElementById('smartMemTotalLabel'),
+  smartZramPercent: document.getElementById('smartZramPercent'),
+  smartSafetyValveBadge: document.getElementById('smartSafetyValveBadge'),
+  smartZramBar: document.getElementById('smartZramBar'),
+  smartCountEverything: document.getElementById('smartCountEverything'),
+  smartCountSpeed: document.getElementById('smartCountSpeed'),
+  smartCountSpeedProfile: document.getElementById('smartCountSpeedProfile'),
+  smartCountOverCompiled: document.getElementById('smartCountOverCompiled'),
+  smartCountSkip: document.getElementById('smartCountSkip'),
+  smartSafetyValveBanner: document.getElementById('smartSafetyValveBanner'),
+  smartSafetyValveText: document.getElementById('smartSafetyValveText'),
+  smartSubfilterPills: document.querySelectorAll('.smart-subfilter-pill'),
+  btnSmartSelectRecommended: document.getElementById('btnSmartSelectRecommended'),
+  btnSmartSelectVisible: document.getElementById('btnSmartSelectVisible'),
+  btnSmartClearSelection: document.getElementById('btnSmartClearSelection'),
+  btnSmartRefresh: document.getElementById('btnSmartRefresh'),
+  btnExecuteSmartAot: document.getElementById('btnExecuteSmartAot'),
+  smartSelectedExecCount: document.getElementById('smartSelectedExecCount'),
+  smartAotList: document.getElementById('smartAotList'),
 
   mainAppArea: document.getElementById('mainAppArea'),
   scanningState: document.getElementById('scanningState'),
@@ -687,6 +717,10 @@ function renderDisconnectedState() {
   queueManager.clearAll({ cancelRunning: true });
   state.connectedDevice = null;
   state.apps = { frequentlyUsed: [], general: [], cannotAot: [] };
+  state.smartAot.result = null;
+  state.smartAot.deviceContext = null;
+  state.smartAot.selectedPkgs.clear();
+  state.smartAot.overrides.clear();
   renderHeaderConnection();
   updatePillCounts();
 
@@ -747,8 +781,15 @@ async function startAppScan() {
       },
     });
 
-    state.apps = classified;
+    state.apps = {
+      frequentlyUsed: classified.frequentlyUsed || [],
+      general: classified.general || [],
+      cannotAot: classified.cannotAot || [],
+    };
+    state.smartAot.deviceContext = classified.smartDeviceContext || adbController.lastSmartDeviceContext || null;
+    state.smartAot.overrides.clear();
     applySortOrder(state.sortOrder);
+    recomputeSmartAot({ preserveSelection: false });
     updatePillCounts();
     renderAppGrids();
 
@@ -777,6 +818,9 @@ function updatePillCounts() {
   const systemCount = allApps.filter((a) => a.isSystem && !a.isCannotAot).length;
 
   el.countAll.textContent = allApps.length;
+  if (el.countSmartAot) {
+    el.countSmartAot.textContent = state.smartAot.result?.summary?.actionableCount ?? 0;
+  }
   el.countFrequentlyUsed.textContent = state.apps.frequentlyUsed.length;
   if (el.countUser) el.countUser.textContent = userCount;
   if (el.countSystem) el.countSystem.textContent = systemCount;
@@ -806,6 +850,16 @@ function updatePillCounts() {
 }
 
 function renderAppGrids() {
+  if (state.currentFilter === 'smart_aot') {
+    if (el.sectionSmartAot) el.sectionSmartAot.classList.remove('hidden');
+    if (el.sectionApps) el.sectionApps.style.display = 'none';
+    if (el.sectionCannotAot) el.sectionCannotAot.style.display = 'none';
+    renderSmartAotSection();
+    return;
+  }
+
+  if (el.sectionSmartAot) el.sectionSmartAot.classList.add('hidden');
+
   const query = state.searchQuery.trim().toLowerCase();
 
   const filterFn = (app) => {
@@ -1588,6 +1642,7 @@ async function refreshAppStatuses(targetMode, { wasCancelled = false, isSequenti
       }
     }
 
+    recomputeSmartAot({ preserveSelection: true });
     renderAppGrids();
     updatePillCounts();
     appendTerminalLog('[狀態更新] 最新 Dexopt 狀態已全數同步完成。\n');
@@ -2830,6 +2885,468 @@ el.btnOpenRootModal?.addEventListener('click', openRootModal);
 el.btnOpenRootQuick?.addEventListener('click', openRootModal);
 el.btnCloseRootModal?.addEventListener('click', closeRootModal);
 el.btnCloseRootModalHeader?.addEventListener('click', closeRootModal);
+
+/* ---------------- Smart Adaptive AOT Workbench ---------------- */
+
+function getEffectiveSmartMode(item) {
+  if (!item) return 'skip';
+  const override = state.smartAot.overrides.get(item.packageName);
+  if (override) return override;
+  return item.targetCompileMode || item.recommendedFilter || 'skip';
+}
+
+function recomputeSmartAot({ preserveSelection = false } = {}) {
+  const optimizableApps = [...state.apps.frequentlyUsed, ...state.apps.general];
+  const result = classifySmartAotApps(optimizableApps, state.smartAot.deviceContext || {});
+  state.smartAot.result = result;
+
+  if (!preserveSelection) {
+    state.smartAot.selectedPkgs.clear();
+    for (const item of result.items) {
+      const effectiveMode = getEffectiveSmartMode(item);
+      if ((item.defaultChecked || state.smartAot.overrides.has(item.packageName)) && effectiveMode !== 'skip') {
+        state.smartAot.selectedPkgs.add(item.packageName);
+      }
+    }
+  } else {
+    const itemMap = new Map(result.items.map((i) => [i.packageName, i]));
+    for (const pkg of Array.from(state.smartAot.selectedPkgs)) {
+      const item = itemMap.get(pkg);
+      if (!item || (item.isAlreadyOptimal && !state.smartAot.overrides.has(pkg))) {
+        state.smartAot.selectedPkgs.delete(pkg);
+      }
+    }
+  }
+}
+
+function getVisibleSmartItems() {
+  const items = state.smartAot.result?.items || [];
+  const query = state.searchQuery.trim().toLowerCase();
+  const sub = state.smartAot.subFilter || 'all';
+
+  let filtered = items.filter((item) => {
+    if (query) {
+      const match = item.displayName.toLowerCase().includes(query) || item.packageName.toLowerCase().includes(query);
+      if (!match) return false;
+    }
+    if (sub === 'actionable') {
+      return item.defaultChecked || state.smartAot.overrides.has(item.packageName);
+    }
+    if (sub === 'debloat') {
+      return item.isOverCompiled;
+    }
+    if (sub !== 'all') {
+      return item.recommendedFilter === sub;
+    }
+    return true;
+  });
+
+  if (state.sortOrder && state.sortOrder !== 'default') {
+    return sortApps(filtered, state.sortOrder);
+  }
+
+  const tierPriority = (item) => {
+    if (item.isOverCompiled) return 1;
+    if (item.recommendedFilter === 'everything' && !item.isAlreadyOptimal) return 2;
+    if (item.recommendedFilter === 'speed' && !item.isAlreadyOptimal) return 3;
+    if (item.recommendedFilter === 'speed-profile' && !item.isAlreadyOptimal) return 4;
+    if (item.recommendedFilter === 'everything') return 5;
+    if (item.recommendedFilter === 'speed') return 6;
+    if (item.recommendedFilter === 'speed-profile') return 7;
+    return 8;
+  };
+
+  return [...filtered].sort((a, b) => {
+    const pDiff = tierPriority(a) - tierPriority(b);
+    if (pDiff !== 0) return pDiff;
+    if ((b.launchCount || 0) !== (a.launchCount || 0)) return (b.launchCount || 0) - (a.launchCount || 0);
+    if ((b.priorityScore || 0) !== (a.priorityScore || 0)) return (b.priorityScore || 0) - (a.priorityScore || 0);
+    return a.displayName.localeCompare(b.displayName);
+  });
+}
+
+function updateSmartSelectedCount() {
+  const items = state.smartAot.result?.items || [];
+  const itemMap = new Map(items.map((i) => [i.packageName, i]));
+  let execCount = 0;
+  for (const pkg of state.smartAot.selectedPkgs) {
+    const item = itemMap.get(pkg);
+    if (!item) continue;
+    const mode = getEffectiveSmartMode(item);
+    if (mode && mode !== 'skip') execCount++;
+  }
+  if (el.smartSelectedExecCount) {
+    el.smartSelectedExecCount.textContent = `${execCount}`;
+  }
+  if (el.btnExecuteSmartAot) {
+    el.btnExecuteSmartAot.disabled = execCount === 0 || state.isBatchRunning || state.isBgDexoptRunning;
+  }
+}
+
+function renderSmartAotSection() {
+  const result = state.smartAot.result;
+  if (!result) return;
+
+  const { memInfo, summary } = result;
+  if (el.smartMemTotalLabel) {
+    el.smartMemTotalLabel.textContent = memInfo.available ? memInfo.memTotalGbDisplay : '未知';
+  }
+  if (el.smartZramPercent) {
+    el.smartZramPercent.textContent = memInfo.available && memInfo.swapTotalBytes > 0
+      ? `${memInfo.zramUsagePercent}%`
+      : 'N/A';
+    el.smartZramPercent.className = memInfo.isZramHighWatermark
+      ? 'text-lg font-mono font-bold text-rose-600 dark:text-rose-400'
+      : 'text-lg font-mono font-bold text-cyan-600 dark:text-cyan-400';
+  }
+  if (el.smartZramBar) {
+    el.smartZramBar.value = memInfo.available ? Math.min(100, Math.round(memInfo.zramUsagePercent)) : 0;
+  }
+  if (el.smartSafetyValveBadge) {
+    el.smartSafetyValveBadge.classList.toggle('hidden', !summary.safetyValveActive);
+  }
+  if (el.smartSafetyValveBanner) {
+    if (summary.safetyValveActive) {
+      el.smartSafetyValveBanner.classList.remove('hidden');
+      if (el.smartSafetyValveText) {
+        const reasonParts = [];
+        if (memInfo.isLowRamDevice) reasonParts.push(`實體記憶體 ${memInfo.memTotalGbDisplay} <= 8 GB`);
+        if (memInfo.isZramHighWatermark) reasonParts.push(`ZRAM 飽和度 ${memInfo.zramUsagePercent}% > 85%`);
+        el.smartSafetyValveText.textContent = `記憶體安全閥已觸發（${reasonParts.join('、')}）：已自動將原 everything 候選應用降級為 speed，防止 .art 髒頁撐爆 ZRAM。`;
+      }
+    } else {
+      el.smartSafetyValveBanner.classList.add('hidden');
+    }
+  }
+
+  if (el.smartCountEverything) el.smartCountEverything.textContent = `${summary.everythingCount}`;
+  if (el.smartCountSpeed) el.smartCountSpeed.textContent = `${summary.speedCount}`;
+  if (el.smartCountSpeedProfile) el.smartCountSpeedProfile.textContent = `${summary.speedProfileCount}`;
+  if (el.smartCountOverCompiled) el.smartCountOverCompiled.textContent = `${summary.overCompiledCount}`;
+  if (el.smartCountSkip) el.smartCountSkip.textContent = `${summary.skipCount}`;
+
+  const visibleItems = getVisibleSmartItems();
+  if (el.emptySearchNotice) {
+    if (visibleItems.length === 0) {
+      el.emptySearchNotice.classList.remove('hidden');
+      if (el.emptySearchQuery) el.emptySearchQuery.textContent = state.searchQuery.trim() || state.smartAot.subFilter;
+    } else {
+      el.emptySearchNotice.classList.add('hidden');
+    }
+  }
+
+  if (!el.smartAotList) return;
+
+  const badgeStyles = {
+    everything: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30',
+    speed: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
+    'speed-profile': 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+    verify: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+    skip: 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700',
+  };
+
+  el.smartAotList.innerHTML = visibleItems.map((item) => {
+    const pkg = item.packageName;
+    const safePkg = escapeHtml(pkg);
+    const safeName = escapeHtml(item.displayName || pkg);
+    const isChecked = state.smartAot.selectedPkgs.has(pkg);
+    const effectiveMode = getEffectiveSmartMode(item);
+    const hasOverride = state.smartAot.overrides.has(pkg);
+    const timeText = item.foregroundMs > 0 ? (formatUsageDuration(item.foregroundMs) || '< 1m') : '0m';
+    const splitCount = item.splitInfo?.featureSplitCount || 0;
+    const modeStyle = badgeStyles[effectiveMode] || badgeStyles.skip;
+
+    const tags = [];
+    if (item.roleLabel) {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">${escapeHtml(item.roleLabel)}</span>`);
+    }
+    if (item.isSideloaded) {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border border-fuchsia-500/30">側載 APK</span>`);
+    }
+    if (item.isOverCompiled) {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">過度編譯待瘦身</span>`);
+    } else if (item.isAlreadyOptimal && item.recommendedFilter !== 'skip') {
+      tags.push(`<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">已達最佳狀態</span>`);
+    }
+
+    return `
+      <div class="bg-white dark:bg-[#131d2e] border ${isChecked ? 'border-cyan-500/60 ring-1 ring-cyan-500/20' : 'border-slate-200 dark:border-slate-800/80'} rounded-2xl p-3.5 shadow-sm transition-all flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div class="flex items-start gap-3 min-w-0 flex-1">
+          <input type="checkbox" data-package="${safePkg}" aria-label="勾選 ${safeName}" ${isChecked ? 'checked' : ''} class="chk-smart-pkg mt-1 w-4 h-4 rounded text-cyan-500 focus:ring-cyan-500 cursor-pointer shrink-0" />
+          <div class="shrink-0">${getAppIcon(pkg)}</div>
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-bold text-sm text-slate-900 dark:text-white truncate">${safeName}</span>
+              ${tags.join('')}
+            </div>
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">${safePkg}</span>
+              ${createGoogleSearchLink(pkg)}
+            </div>
+            <p class="text-xs text-slate-600 dark:text-slate-300 leading-snug">${escapeHtml(item.reason)}</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 xl:shrink-0 pl-7 xl:pl-0 text-[11px] font-mono">
+          <span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300" title="前景使用時長">⏱️ ${timeText}</span>
+          ${item.launchCount > 0 ? `<span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300" title="近期啟動次數">🚀 ${item.launchCount}次</span>` : ''}
+          <span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400" title="App Standby Bucket">Bucket ${item.standbyBucket}</span>
+          <span class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300" title="APK 總體積">📦 ${escapeHtml(item.apkSizeFormatted)}${splitCount > 0 ? ` (${splitCount} splits)` : ''}</span>
+          <span class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300">${escapeHtml(item.status)}</span>
+          <span class="text-slate-400">➔</span>
+          <select data-package="${safePkg}" aria-label="${safeName} 推薦編譯模式" class="select-smart-mode px-2.5 py-1 rounded-lg border font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-500/50 ${modeStyle}">
+            <option value="everything" ${effectiveMode === 'everything' ? 'selected' : ''}>everything</option>
+            <option value="speed" ${effectiveMode === 'speed' ? 'selected' : ''}>speed</option>
+            <option value="speed-profile" ${effectiveMode === 'speed-profile' ? 'selected' : ''}>speed-profile</option>
+            <option value="verify" ${effectiveMode === 'verify' ? 'selected' : ''}>verify (降級瘦身)</option>
+            <option value="skip" ${effectiveMode === 'skip' ? 'selected' : ''}>skip (跳過)</option>
+          </select>
+          ${hasOverride ? `<button type="button" data-package="${safePkg}" class="btn-smart-reset-override px-2 py-1 rounded-lg text-[10px] text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 cursor-pointer" title="還原系統推薦">還原</button>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  el.smartAotList.querySelectorAll('.chk-smart-pkg').forEach((chk) => {
+    chk.addEventListener('change', (e) => {
+      const pkg = chk.dataset.package;
+      if (e.target.checked) {
+        state.smartAot.selectedPkgs.add(pkg);
+      } else {
+        state.smartAot.selectedPkgs.delete(pkg);
+      }
+      updateSmartSelectedCount();
+    });
+  });
+
+  el.smartAotList.querySelectorAll('.select-smart-mode').forEach((sel) => {
+    sel.addEventListener('change', (e) => {
+      const pkg = sel.dataset.package;
+      const newMode = e.target.value;
+      const item = (state.smartAot.result?.items || []).find((i) => i.packageName === pkg);
+      const defaultMode = item ? (item.targetCompileMode || item.recommendedFilter) : 'skip';
+      if (newMode === defaultMode) {
+        state.smartAot.overrides.delete(pkg);
+      } else {
+        state.smartAot.overrides.set(pkg, newMode);
+      }
+      if (newMode === 'skip') {
+        state.smartAot.selectedPkgs.delete(pkg);
+      } else {
+        state.smartAot.selectedPkgs.add(pkg);
+      }
+      renderSmartAotSection();
+    });
+  });
+
+  el.smartAotList.querySelectorAll('.btn-smart-reset-override').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pkg = btn.dataset.package;
+      state.smartAot.overrides.delete(pkg);
+      const item = (state.smartAot.result?.items || []).find((i) => i.packageName === pkg);
+      if (item?.defaultChecked) {
+        state.smartAot.selectedPkgs.add(pkg);
+      } else {
+        state.smartAot.selectedPkgs.delete(pkg);
+      }
+      renderSmartAotSection();
+    });
+  });
+
+  updateSmartSelectedCount();
+}
+
+async function handleExecuteSmartAot() {
+  if (!state.connectedDevice) {
+    showToast('尚未連線', '請先連線至 Android 裝置或開啟示範模式。', 'warning');
+    return;
+  }
+  if (state.isBatchRunning || state.isBgDexoptRunning) {
+    showToast('系統忙碌中', '目前已有批次或背景任務正在執行中。', 'warning');
+    return;
+  }
+  if (queueManager.pendingCount > 0) {
+    showToast('單一佇列進行中', '目前尚有單一 App AOT 佇列正在執行中，請等待完成後再啟動智慧編譯。', 'warning');
+    return;
+  }
+
+  const items = state.smartAot.result?.items || [];
+  const targets = items
+    .filter((item) => state.smartAot.selectedPkgs.has(item.packageName))
+    .map((item) => ({
+      item,
+      mode: getEffectiveSmartMode(item),
+    }))
+    .filter((entry) => ['everything', 'speed', 'speed-profile', 'verify'].includes(entry.mode));
+
+  if (targets.length === 0) {
+    showToast('未選擇套件', '請先勾選至少一個需要執行編譯或降級瘦身的套件。', 'warning');
+    return;
+  }
+
+  state.isBatchRunning = true;
+  setLogDrawer(true);
+  el.batchProgressBarContainer?.classList.remove('hidden');
+  if (el.batchProgressTitle) {
+    el.batchProgressTitle.textContent = `智慧分級 AOT 執行中 (共 ${targets.length} 個套件)`;
+  }
+  el.btnFastAot?.setAttribute('disabled', 'true');
+  el.btnBatchSpeed?.setAttribute('disabled', 'true');
+  el.btnBatchSpeedProfile?.setAttribute('disabled', 'true');
+  el.btnBatchCheckProfile?.setAttribute('disabled', 'true');
+  el.btnTriggerBgDexopt?.setAttribute('disabled', 'true');
+  el.btnCancelBatch?.classList.remove('hidden');
+  updateSmartSelectedCount();
+
+  let successCount = 0;
+  let failedCount = 0;
+  appendTerminalLog(`\n========== 開始智慧分級 AOT 批次執行 (總數: ${targets.length}) ==========\n`);
+
+  if (state.rootExpert.enabled) {
+    try {
+      await adbController.applyCustomDex2oatProps({
+        threads: state.rootExpert.threads,
+        cpuSet: state.rootExpert.cpuSet,
+        extraFlags: state.rootExpert.extraFlags,
+      });
+    } catch (err) {
+      appendTerminalLog(`⚠️ [Root 專家] 參數注入失敗: ${err.message}\n`);
+    }
+  }
+
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      if (!state.isBatchRunning) {
+        appendTerminalLog('\n⚠️ 智慧分級 AOT 任務已由使用者中斷。\n');
+        break;
+      }
+
+      const { item, mode } = targets[i];
+      const app = findApp(item.packageName);
+      const pct = Math.round(((i + 1) / targets.length) * 100);
+      if (el.batchProgressCount) el.batchProgressCount.textContent = `[${i + 1}/${targets.length}] (${pct}%)`;
+      setBatchProgressValue(pct);
+      if (el.batchProgressCurrentApp) {
+        el.batchProgressCurrentApp.textContent = `正在執行 [${i + 1}/${targets.length}]: ${item.displayName} ➔ ${mode}`;
+      }
+
+      try {
+        const compileOpts = {
+          onOutput: (chunk) => appendTerminalLog(chunk),
+          skipQueryStatus: true,
+          force: true,
+          clearProfile: false, // 降級或智慧編譯一律保留既有本地 .prof 熱點
+          appInfo: app || item,
+        };
+        if (state.compilerReason && state.compilerReason !== 'default') {
+          compileOpts.compilerReason = state.compilerReason;
+        }
+        if (state.checkProfFalse) {
+          compileOpts.checkProfFalse = true;
+        }
+
+        const updated = await adbController.compileApp(item.packageName, mode, compileOpts);
+        if (app) {
+          app.status = updated.status;
+          app.reason = updated.reason;
+        }
+        successCount++;
+      } catch (err) {
+        failedCount++;
+        appendTerminalLog(`❌ [${item.packageName}] 智慧編譯失敗: ${err.message}\n`);
+      }
+    }
+
+    const wasCancelled = !state.isBatchRunning;
+    appendTerminalLog(`\n========== 智慧分級 AOT ${wasCancelled ? '已中斷' : '執行完成'} (成功: ${successCount}, 失敗: ${failedCount}) ==========\n`);
+    if (wasCancelled) {
+      showToast('智慧編譯已中斷', `已處理 ${successCount}/${targets.length} 個套件，正在同步狀態...`, 'warning');
+    } else {
+      showToast('智慧分級編譯完成', `已成功最佳化 ${successCount} 個套件${failedCount > 0 ? `（${failedCount} 個失敗）` : ''}。`, 'info');
+    }
+
+    await refreshAppStatuses('speed-profile', { wasCancelled, isSequential: true });
+    recomputeSmartAot({ preserveSelection: false });
+    renderAppGrids();
+    updatePillCounts();
+  } finally {
+    if (state.rootExpert.enabled) {
+      try {
+        await adbController.restoreDex2oatProps();
+      } catch (err) {
+        appendTerminalLog(`⚠️ [Root 專家] 還原失敗: ${err.message}\n`);
+      }
+    }
+    state.isBatchRunning = false;
+    el.btnFastAot?.removeAttribute('disabled');
+    el.btnBatchSpeed?.removeAttribute('disabled');
+    el.btnBatchSpeedProfile?.removeAttribute('disabled');
+    el.btnBatchCheckProfile?.removeAttribute('disabled');
+    el.btnTriggerBgDexopt?.removeAttribute('disabled');
+    el.btnCancelBatch?.classList.add('hidden');
+    updateSmartSelectedCount();
+    setTimeout(() => {
+      if (!state.isBatchRunning) {
+        el.batchProgressBarContainer?.classList.add('hidden');
+        setBatchProgressValue(0);
+      }
+    }, 4000);
+  }
+}
+
+el.smartSubfilterPills?.forEach((pill) => {
+  pill.addEventListener('click', () => {
+    el.smartSubfilterPills.forEach((p) => p.classList.remove('active'));
+    pill.classList.add('active');
+    state.smartAot.subFilter = pill.dataset.smartSubfilter || 'all';
+    renderSmartAotSection();
+  });
+});
+
+el.btnSmartSelectRecommended?.addEventListener('click', () => {
+  state.smartAot.selectedPkgs.clear();
+  for (const item of state.smartAot.result?.items || []) {
+    const mode = getEffectiveSmartMode(item);
+    if ((item.defaultChecked || state.smartAot.overrides.has(item.packageName)) && mode !== 'skip') {
+      state.smartAot.selectedPkgs.add(item.packageName);
+    }
+  }
+  renderSmartAotSection();
+});
+
+el.btnSmartSelectVisible?.addEventListener('click', () => {
+  for (const item of getVisibleSmartItems()) {
+    if (getEffectiveSmartMode(item) !== 'skip') {
+      state.smartAot.selectedPkgs.add(item.packageName);
+    }
+  }
+  renderSmartAotSection();
+});
+
+el.btnSmartClearSelection?.addEventListener('click', () => {
+  state.smartAot.selectedPkgs.clear();
+  renderSmartAotSection();
+});
+
+el.btnSmartRefresh?.addEventListener('click', async () => {
+  if (!state.connectedDevice || state.isBatchRunning) return;
+  try {
+    el.btnSmartRefresh.disabled = true;
+    const ctx = await adbController.refreshSmartAotTelemetry();
+    state.smartAot.deviceContext = ctx;
+    await refreshAppStatuses('speed-profile', { isSequential: true });
+    recomputeSmartAot({ preserveSelection: false });
+    renderAppGrids();
+    updatePillCounts();
+    showToast('智慧分析已更新', '已重新讀取記憶體 / ZRAM 水位與最新編譯狀態。', 'info');
+  } catch (err) {
+    showToast('重新整理失敗', err.message, 'error');
+  } finally {
+    el.btnSmartRefresh.disabled = false;
+  }
+});
+
+el.btnExecuteSmartAot?.addEventListener('click', handleExecuteSmartAot);
 
 /* ---------------- Initial Boot ---------------- */
 renderAppVersion();

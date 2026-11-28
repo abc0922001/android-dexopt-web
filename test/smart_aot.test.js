@@ -1,0 +1,354 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  SMART_AOT_CONSTANTS,
+  formatApkSize,
+  analyzeSplits,
+  parseMemInfo,
+  parseSystemRoles,
+  parseCombinedSmartProbe,
+  parseExtendedUsageStats,
+  parseBatchApkStatSizes,
+  classifySmartAotApps,
+} from '../src/smart-aot.js';
+import { parsePackageList, parseLauncherActivities } from '../src/parser.js';
+import { AdbController } from '../src/adb-controller.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+const MB = SMART_AOT_CONSTANTS.MB;
+
+test('parseMemInfo detects 8GB low-RAM threshold, 12GB normal RAM, and ZRAM >85% saturation', () => {
+  const mem8Gb = parseMemInfo(`
+MemTotal:        7754320 kB
+MemAvailable:    2400000 kB
+SwapTotal:       4194304 kB
+SwapFree:        1500000 kB
+`);
+  assert.strictEqual(mem8Gb.available, true);
+  assert.strictEqual(mem8Gb.memTotalGbDisplay, '8 GB');
+  assert.strictEqual(mem8Gb.isLowRamDevice, true);
+  assert.strictEqual(mem8Gb.isZramHighWatermark, false);
+  assert.strictEqual(mem8Gb.isMemorySafetyValveActive, true);
+
+  const mem12GbHighZram = parseMemInfo(`
+MemTotal:       11800000 kB
+MemAvailable:    3200000 kB
+SwapTotal:       6000000 kB
+SwapFree:         600000 kB
+`);
+  assert.strictEqual(mem12GbHighZram.memTotalGbDisplay, '12 GB');
+  assert.strictEqual(mem12GbHighZram.isLowRamDevice, false);
+  assert.strictEqual(mem12GbHighZram.zramUsagePercent, 90);
+  assert.strictEqual(mem12GbHighZram.isZramHighWatermark, true);
+  assert.strictEqual(mem12GbHighZram.isMemorySafetyValveActive, true);
+
+  const memEmpty = parseMemInfo('');
+  assert.strictEqual(memEmpty.available, false);
+  assert.strictEqual(memEmpty.isMemorySafetyValveActive, false);
+});
+
+test('parseSystemRoles & parseCombinedSmartProbe handle Android 11~17 outputs', () => {
+  const probeOut = `
+===DEXOPT_IME_DEFAULT===
+com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME
+===DEXOPT_IME_LIST===
+com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME
+com.touchtype.swiftkey/com.touchtype.KeyboardService
+===DEXOPT_HOME===
+android/com.android.internal.app.ResolverActivity
+com.google.android.apps.nexuslauncher/.NexusLauncherActivity
+===DEXOPT_LAUNCHERS===
+com.android.settings/.Settings
+com.google.android.youtube/.HomeActivity
+===DEXOPT_MEMINFO===
+MemTotal:       12288000 kB
+MemAvailable:    6000000 kB
+SwapTotal:       4096000 kB
+SwapFree:        2048000 kB
+`;
+  const parsed = parseCombinedSmartProbe(probeOut);
+  assert.strictEqual(parsed.systemRoles.defaultImePackage, 'com.google.android.inputmethod.latin');
+  assert.ok(parsed.systemRoles.enabledImePackages.has('com.touchtype.swiftkey'));
+  assert.ok(parsed.systemRoles.launcherPackages.has('com.google.android.apps.nexuslauncher'));
+  assert.ok(!parsed.systemRoles.launcherPackages.has('android'));
+  assert.strictEqual(parsed.memInfo.memTotalGbDisplay, '12 GB');
+  assert.strictEqual(parsed.memInfo.isMemorySafetyValveActive, false);
+
+  const launchers = parseLauncherActivities(parsed.launcherText);
+  assert.ok(launchers.has('com.android.settings'));
+  assert.ok(launchers.has('com.google.android.youtube'));
+});
+
+test('parseExtendedUsageStats & parsePackageList parse launchCount, standbyBucket, and installer', () => {
+  const pmOutput = `
+package:/data/app/~~abc/tw.com.jkos.street-xyz==/base.apk=tw.com.jkos.street  installer=com.android.vending
+package:/data/app/~~def/moe.shizuku.privileged.api-uvw==/base.apk=moe.shizuku.privileged.api  installer=null
+package:/system/priv-app/Settings/Settings.apk=com.android.settings
+`;
+  const pkgMap = parsePackageList(pmOutput);
+  assert.strictEqual(pkgMap.get('tw.com.jkos.street').installerPackageName, 'com.android.vending');
+  assert.strictEqual(pkgMap.get('moe.shizuku.privileged.api').installerPackageName, null);
+  assert.strictEqual(pkgMap.get('com.android.settings').installerPackageName, undefined);
+
+  const usageOutput = `
+  In-memory daily stats
+    packages
+      package=tw.com.jkos.street totalTimeUsed="00:45" appLaunchCount=4 standbyBucket=10
+  In-memory weekly stats
+    packages
+      package=tw.com.jkos.street totalTimeUsed="03:20" appLaunchCount=16 lastTimeUsed="2026-11-28 19:00:00"
+      package=moe.shizuku.privileged.api totalTimeVisible="01:10" mLaunchCount=5
+  App Standby States:
+    moe.shizuku.privileged.api: bucket=WORKING_SET
+    com.cold.app: bucket=45
+`;
+  const { usageDetails, hasAnyLaunchCount } = parseExtendedUsageStats(usageOutput);
+  assert.strictEqual(hasAnyLaunchCount, true);
+  assert.strictEqual(usageDetails.get('tw.com.jkos.street').launchCount, 16);
+  assert.strictEqual(usageDetails.get('tw.com.jkos.street').standbyBucket, 10);
+  assert.strictEqual(usageDetails.get('moe.shizuku.privileged.api').launchCount, 5);
+  assert.strictEqual(usageDetails.get('moe.shizuku.privileged.api').standbyBucket, 20);
+  assert.strictEqual(usageDetails.get('com.cold.app').standbyBucket, 45);
+});
+
+test('parseBatchApkStatSizes & analyzeSplits separate split_config.* from feature splits', () => {
+  const dirToPkg = new Map([
+    ['/data/app/~~abc/com.example.shop-xyz==', 'com.example.shop'],
+  ]);
+  const fileToPkg = new Map([
+    ['/data/app/~~abc/com.example.shop-xyz==/base.apk', 'com.example.shop'],
+    ['/data/app/~~abc/com.example.shop-xyz==/base.dm', 'com.example.shop'],
+  ]);
+  const statOut = `
+41943040 /data/app/~~abc/com.example.shop-xyz==/base.apk
+10485760 /data/app/~~abc/com.example.shop-xyz==/split_config.arm64_v8a.apk
+5242880 /data/app/~~abc/com.example.shop-xyz==/split_df_camera.apk
+20480 /data/app/~~abc/com.example.shop-xyz==/base.dm
+`;
+  const stats = parseBatchApkStatSizes(statOut, dirToPkg, fileToPkg);
+  assert.strictEqual(stats.get('com.example.shop').apkSizeBytes, 55 * MB);
+  assert.strictEqual(stats.get('com.example.shop').hasDmFile, true);
+  assert.strictEqual(formatApkSize(55 * MB), '55.0 MB');
+
+  const splitStats = analyzeSplits([
+    { name: 'split_config.arm64_v8a.apk' },
+    { name: 'split_config.zh.apk' },
+    { name: 'split_df_camera.apk' },
+  ]);
+  assert.strictEqual(splitStats.totalSplitCount, 3);
+  assert.strictEqual(splitStats.configSplitCount, 2);
+  assert.strictEqual(splitStats.featureSplitCount, 1);
+});
+
+test('Adjustment #1: Core IME/Launcher (50~120MB) gets speed; >120MB gets speed-profile', () => {
+  const apps = [
+    {
+      packageName: 'com.google.android.inputmethod.latin',
+      displayName: 'Gboard',
+      isSystem: true,
+      apkSizeBytes: 68 * MB,
+      foregroundMs: 0,
+      status: 'verify',
+    },
+    {
+      packageName: 'com.giant.launcher',
+      displayName: 'Giant Launcher',
+      isSystem: false,
+      apkSizeBytes: 135 * MB,
+      foregroundMs: 600_000,
+      status: 'speed',
+    },
+  ];
+  const ctx = {
+    memInfo: parseMemInfo('MemTotal: 12288000 kB\nSwapTotal: 4096000 kB\nSwapFree: 2048000 kB'),
+    systemRoles: {
+      defaultImePackage: 'com.google.android.inputmethod.latin',
+      enabledImePackages: new Set(['com.google.android.inputmethod.latin']),
+      launcherPackages: new Set(['com.giant.launcher']),
+      systemUiPackages: new Set(['com.android.systemui']),
+    },
+  };
+  const res = classifySmartAotApps(apps, ctx);
+  const gboard = res.items.find((i) => i.packageName === 'com.google.android.inputmethod.latin');
+  const launcher = res.items.find((i) => i.packageName === 'com.giant.launcher');
+
+  assert.strictEqual(gboard.recommendedFilter, 'speed');
+  assert.strictEqual(gboard.defaultChecked, true);
+  assert.strictEqual(launcher.recommendedFilter, 'speed-profile');
+  assert.strictEqual(launcher.isOverCompiled, true);
+});
+
+test('Adjustment #2: everything quota (8) is idempotent after compilation & refresh', () => {
+  const apps = Array.from({ length: 10 }, (_, idx) => ({
+    packageName: `com.pay.tool${idx + 1}`,
+    displayName: `Pay Tool ${idx + 1}`,
+    isSystem: false,
+    installerPackageName: 'com.android.vending',
+    apkSizeBytes: 25 * MB,
+    foregroundMs: (20 - idx) * 10_000,
+    launchCount: 20 - idx,
+    standbyBucket: 10,
+    priorityScore: 1.5 - idx * 0.05,
+    status: 'verify',
+  }));
+
+  const ctx = {
+    memInfo: parseMemInfo('MemTotal: 12288000 kB\nSwapTotal: 4096000 kB\nSwapFree: 2048000 kB'),
+  };
+
+  const before = classifySmartAotApps(apps, ctx);
+  assert.strictEqual(before.summary.everythingCount, 8);
+  const top8Before = before.items.filter((i) => i.recommendedFilter === 'everything').map((i) => i.packageName);
+  assert.strictEqual(top8Before.length, 8);
+  assert.ok(!top8Before.includes('com.pay.tool9'));
+  assert.ok(!top8Before.includes('com.pay.tool10'));
+
+  // Simulate compiling top 8 to everything and refreshing
+  const afterApps = apps.map((a) => (top8Before.includes(a.packageName) ? { ...a, status: 'everything' } : a));
+  const after = classifySmartAotApps(afterApps, ctx);
+  const top8After = after.items.filter((i) => i.recommendedFilter === 'everything').map((i) => i.packageName);
+
+  assert.deepStrictEqual(top8After, top8Before);
+  for (const pkg of top8After) {
+    const item = after.items.find((i) => i.packageName === pkg);
+    assert.strictEqual(item.isAlreadyOptimal, true);
+    assert.strictEqual(item.defaultChecked, false);
+  }
+  const tool9 = after.items.find((i) => i.packageName === 'com.pay.tool9');
+  assert.strictEqual(tool9.recommendedFilter, 'speed');
+});
+
+test('Adjustment #3: GMS & Play Store get speed-profile; background system daemons get skip', () => {
+  const apps = [
+    {
+      packageName: 'com.google.android.gms',
+      displayName: 'Google Play Services',
+      isSystem: true,
+      apkSizeBytes: 215 * MB,
+      foregroundMs: 0,
+      standbyBucket: 5,
+      status: 'speed-profile',
+    },
+    {
+      packageName: 'com.android.vending',
+      displayName: 'Google Play Store',
+      isSystem: true,
+      apkSizeBytes: 75 * MB,
+      foregroundMs: 0,
+      standbyBucket: 10,
+      status: 'speed',
+    },
+    {
+      packageName: 'com.qualcomm.qti.telephonyservice',
+      displayName: 'Telephony Service',
+      isSystem: true,
+      isLauncherApp: false,
+      apkSizeBytes: 5 * MB,
+      foregroundMs: 0,
+      standbyBucket: 10,
+      status: 'verify',
+    },
+  ];
+  const res = classifySmartAotApps(apps, {});
+  assert.strictEqual(res.items.find((i) => i.packageName === 'com.google.android.gms').recommendedFilter, 'speed-profile');
+  const vending = res.items.find((i) => i.packageName === 'com.android.vending');
+  assert.strictEqual(vending.recommendedFilter, 'speed-profile');
+  assert.strictEqual(vending.isOverCompiled, true);
+  assert.strictEqual(res.items.find((i) => i.packageName === 'com.qualcomm.qti.telephonyservice').recommendedFilter, 'skip');
+});
+
+test('Memory safety valve downgrades everything to speed; cold over-compiled app downgrades to verify', async () => {
+  const apps = [
+    {
+      packageName: 'tw.com.jkos.street',
+      displayName: '街口支付',
+      isSystem: false,
+      installerPackageName: 'com.android.vending',
+      apkSizeBytes: 38 * MB,
+      foregroundMs: 180_000,
+      launchCount: 15,
+      standbyBucket: 10,
+      status: 'verify',
+    },
+    {
+      packageName: 'com.cold.bloated',
+      displayName: 'Cold Bloated App',
+      isSystem: false,
+      installerPackageName: 'com.android.vending',
+      apkSizeBytes: 32 * MB,
+      foregroundMs: 0,
+      launchCount: 0,
+      standbyBucket: 45,
+      status: 'everything',
+    },
+  ];
+  const lowRamCtx = {
+    memInfo: parseMemInfo('MemTotal: 7800000 kB\nSwapTotal: 4096000 kB\nSwapFree: 2048000 kB'),
+  };
+  const res = classifySmartAotApps(apps, lowRamCtx);
+  assert.strictEqual(res.summary.safetyValveActive, true);
+  assert.strictEqual(res.items.find((i) => i.packageName === 'tw.com.jkos.street').recommendedFilter, 'speed');
+
+  const cold = res.items.find((i) => i.packageName === 'com.cold.bloated');
+  assert.strictEqual(cold.recommendedFilter, 'skip');
+  assert.strictEqual(cold.targetCompileMode, 'verify');
+  assert.strictEqual(cold.isOverCompiled, true);
+  assert.strictEqual(cold.defaultChecked, true);
+
+  // Verify compilePackage with filter: 'verify' does NOT compile secondary dex to speed
+  const adb = new AdbController();
+  adb.deviceInfo = { sdk: 33 };
+  const cmds = [];
+  adb.exec = async (cmd) => {
+    cmds.push(cmd);
+    return { stdout: 'Success', stderr: '', exitCode: 0 };
+  };
+  await adb.compilePackage('com.cold.bloated', {
+    filter: 'verify',
+    force: true,
+    skipQueryStatus: true,
+    appInfo: {
+      secondaryDex: [{ path: '/data/user/0/com.cold.bloated/app.jar', status: 'everything', isOptimizable: false }],
+    },
+  });
+  assert.deepStrictEqual(cmds[0], ['cmd', 'package', 'compile', '-m', 'verify', '-f', 'com.cold.bloated']);
+  assert.deepStrictEqual(cmds[1], ['cmd', 'package', 'compile', '-m', 'verify', '-f', '--secondary-dex', 'com.cold.bloated']);
+});
+
+test('Graceful degradation when stat fails (apkSizeBytes=0) & Demo Mode + HTML UI integration', async () => {
+  const noSizeRes = classifySmartAotApps([
+    {
+      packageName: 'com.facebook.katana',
+      displayName: 'Facebook',
+      isSystem: false,
+      apkSizeBytes: 0,
+      foregroundMs: 1_200_000,
+      standbyBucket: 10,
+      status: 'verify',
+    },
+  ]);
+  assert.strictEqual(noSizeRes.items[0].recommendedFilter, 'speed-profile');
+
+  const adb = new AdbController();
+  await adb.enableDemoMode();
+  const demo = await adb.scanApps();
+  assert.ok(demo.smartDeviceContext.memInfo.available);
+  const demoSmart = classifySmartAotApps([...demo.frequentlyUsed, ...demo.general], demo.smartDeviceContext);
+  assert.ok(demoSmart.summary.everythingCount >= 2);
+  assert.ok(demoSmart.summary.speedCount >= 1);
+  assert.ok(demoSmart.summary.speedProfileCount >= 3);
+  assert.ok(demoSmart.summary.overCompiledCount >= 2);
+  assert.ok(demoSmart.summary.skipCount >= 1);
+
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
+  assert.ok(html.includes('data-filter="smart_aot"'));
+  assert.ok(html.includes('id="sectionSmartAot"'));
+  assert.ok(html.includes('id="smartAotList"'));
+  assert.ok(html.includes('id="btnExecuteSmartAot"'));
+});
