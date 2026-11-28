@@ -15,7 +15,7 @@ import {
   parseBatchApkStatSizes,
   classifySmartAotApps,
 } from '../src/smart-aot.js';
-import { parsePackageList, parseLauncherActivities } from '../src/parser.js';
+import { parsePackageList, parseLauncherActivities, parseDumpsysPackageStream } from '../src/parser.js';
 import { AdbController } from '../src/adb-controller.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -351,4 +351,106 @@ test('Graceful degradation when stat fails (apkSizeBytes=0) & Demo Mode + HTML U
   assert.ok(html.includes('id="sectionSmartAot"'));
   assert.ok(html.includes('id="smartAotList"'));
   assert.ok(html.includes('id="btnExecuteSmartAot"'));
+});
+
+test('Android 17 multi-user usagestats isolates user=0 from user=10 and rejects epoch timestamps', () => {
+  const sample = `
+user=0
+  In-memory daily stats
+    packages
+      package=com.active.main totalTimeUsed="01:20" appLaunchCount=7 lastTimeUsed="1970-01-01 08:00:00"
+      package=com.epoch.neg totalTimeUsed="00:30" appLaunchCount=2 lastTimeUsed="1969-12-31 23:59:59"
+  In-memory monthly stats
+    packages
+      package=com.monthly.only totalTimeUsed="10:00" appLaunchCount=30
+  In-memory yearly stats
+    packages
+      package=com.yearly.only totalTimeUsed="20:00" appLaunchCount=120
+User 0 App Standby States:
+  com.active.main: bucket=10
+  com.work.only: bucket=20 u=10
+user=10
+  In-memory weekly stats
+    packages
+      package=com.active.main totalTimeUsed="00:00" appLaunchCount=99 lastTimeUsed="2026-11-28 20:00:00"
+      package=com.private.space totalTimeUsed="05:00" appLaunchCount=15
+User 10 App Standby States:
+  com.active.main: bucket=45
+  com.private.space: bucket=50
+`;
+  const { usageDetails } = parseExtendedUsageStats(sample);
+
+  const mainApp = usageDetails.get('com.active.main');
+  assert.ok(mainApp);
+  assert.strictEqual(mainApp.standbyBucket, 10);
+  assert.strictEqual(mainApp.launchCount, 7);
+  assert.strictEqual(mainApp.lastTimeUsed, null);
+
+  assert.strictEqual(usageDetails.get('com.epoch.neg').lastTimeUsed, null);
+  assert.strictEqual(usageDetails.get('com.monthly.only').launchCount, 0);
+  assert.strictEqual(usageDetails.get('com.yearly.only').launchCount, 0);
+  assert.strictEqual(usageDetails.has('com.work.only'), false);
+  assert.strictEqual(usageDetails.has('com.private.space'), false);
+});
+
+test('Regression: foregroundMs === 0 with historical launchCount and WebAPK PWA never enter everything', () => {
+  const apps = [
+    {
+      packageName: 'com.stale.launched',
+      displayName: 'Stale Launched App',
+      isSystem: false,
+      installerPackageName: 'com.android.vending',
+      apkSizeBytes: 22 * MB,
+      foregroundMs: 0,
+      launchCount: 15,
+      standbyBucket: 20,
+      status: 'verify',
+    },
+    {
+      packageName: 'org.chromium.webapk.a1b2c3d4e5',
+      displayName: 'WebAPK Shortcut',
+      isSystem: false,
+      installerPackageName: null,
+      apkSizeBytes: 1 * MB,
+      foregroundMs: 120_000,
+      launchCount: 2,
+      standbyBucket: 20,
+      status: 'verify',
+    },
+  ];
+
+  const res = classifySmartAotApps(apps, {});
+  const stale = res.items.find((i) => i.packageName === 'com.stale.launched');
+  const webapk = res.items.find((i) => i.packageName === 'org.chromium.webapk.a1b2c3d4e5');
+
+  assert.notStrictEqual(stale.recommendedFilter, 'everything');
+  assert.strictEqual(webapk.isSideloaded, false);
+  assert.notStrictEqual(webapk.recommendedFilter, 'everything');
+});
+
+test('Regression: strict hasDmHint parsing, stat chunkSize=30, and skip checkbox/status guard in main.js', () => {
+  const dump = `
+Dexopt state:
+  [com.dm.app]
+    path: /odm/priv-app/DmTool/DmTool.apk
+      arm64: [status=verify] [reason=vdex]
+  [com.play.cloud]
+    path: /data/app/~~abc/com.play.cloud-xyz==/base.apk
+      arm64: [status=speed-profile] [reason=install-dm]
+  [com.play.vdexdm]
+    path: /data/app/~~def/com.play.vdexdm-uvw==/base.apk
+      arm64: [status=verify] [reason=vdex-dm]
+`;
+  const map = parseDumpsysPackageStream(dump);
+  assert.strictEqual(map.get('com.dm.app').hasDmHint, false);
+  assert.strictEqual(map.get('com.play.cloud').hasDmHint, true);
+  assert.strictEqual(map.get('com.play.vdexdm').hasDmHint, true);
+
+  const adbCode = fs.readFileSync(path.join(rootDir, 'src/adb-controller.js'), 'utf-8');
+  assert.ok(adbCode.includes('const chunkSize = 30;'), 'stat batch chunkSize must be 30 to avoid adbd 4KB truncation');
+
+  const mainCode = fs.readFileSync(path.join(rootDir, 'src/main.js'), 'utf-8');
+  assert.ok(mainCode.includes('isSkipMode'), 'renderSmartAotSection must disable checkbox when effectiveMode is skip');
+  assert.ok(mainCode.includes("chk.closest('.smart-aot-row')"), 'checkbox change must toggle row highlight classes');
+  assert.ok(mainCode.includes('if (app && updated?.status)'), 'handleExecuteSmartAot must guard updated?.status');
 });

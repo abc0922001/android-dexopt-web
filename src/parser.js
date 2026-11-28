@@ -559,13 +559,13 @@ export function parseDumpsysPackageStream(text) {
         if (lineReason && (!currentInfo.hasPrimaryReason || currentInfo.reason === 'unknown')) {
           currentInfo.reason = lineReason;
           currentInfo.hasPrimaryReason = true;
-          if (lineReason.toLowerCase().includes('dm')) {
+          if (/\binstall-dm\b|-dm$/i.test(lineReason)) {
             currentInfo.hasDmHint = true;
           }
         }
       }
     }
-    if (line.includes('install-dm') || line.includes('.dm')) {
+    if (/\binstall-dm\b|\/base\.dm\b/.test(line)) {
       currentInfo.hasDmHint = true;
     }
   }

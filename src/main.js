@@ -3049,8 +3049,9 @@ function renderSmartAotSection() {
     const pkg = item.packageName;
     const safePkg = escapeHtml(pkg);
     const safeName = escapeHtml(item.displayName || pkg);
-    const isChecked = state.smartAot.selectedPkgs.has(pkg);
     const effectiveMode = getEffectiveSmartMode(item);
+    const isSkipMode = effectiveMode === 'skip';
+    const isChecked = !isSkipMode && state.smartAot.selectedPkgs.has(pkg);
     const hasOverride = state.smartAot.overrides.has(pkg);
     const timeText = item.foregroundMs > 0 ? (formatUsageDuration(item.foregroundMs) || '< 1m') : '0m';
     const splitCount = item.splitInfo?.featureSplitCount || 0;
@@ -3070,9 +3071,9 @@ function renderSmartAotSection() {
     }
 
     return `
-      <div class="bg-white dark:bg-[#131d2e] border ${isChecked ? 'border-cyan-500/60 ring-1 ring-cyan-500/20' : 'border-slate-200 dark:border-slate-800/80'} rounded-2xl p-3.5 shadow-sm transition-all flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      <div class="smart-aot-row bg-white dark:bg-[#131d2e] border ${isChecked ? 'border-cyan-500/60 ring-1 ring-cyan-500/20' : 'border-slate-200 dark:border-slate-800/80'} rounded-2xl p-3.5 shadow-sm transition-all flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div class="flex items-start gap-3 min-w-0 flex-1">
-          <input type="checkbox" data-package="${safePkg}" aria-label="勾選 ${safeName}" ${isChecked ? 'checked' : ''} class="chk-smart-pkg mt-1 w-4 h-4 rounded text-cyan-500 focus:ring-cyan-500 cursor-pointer shrink-0" />
+          <input type="checkbox" data-package="${safePkg}" aria-label="勾選 ${safeName}" ${isChecked ? 'checked' : ''} ${isSkipMode ? 'disabled' : ''} class="chk-smart-pkg mt-1 w-4 h-4 rounded text-cyan-500 focus:ring-cyan-500 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${isSkipMode ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}" />
           <div class="shrink-0">${getAppIcon(pkg)}</div>
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -3114,6 +3115,14 @@ function renderSmartAotSection() {
         state.smartAot.selectedPkgs.add(pkg);
       } else {
         state.smartAot.selectedPkgs.delete(pkg);
+      }
+      const rowEl = chk.closest('.smart-aot-row');
+      if (rowEl) {
+        rowEl.classList.toggle('border-cyan-500/60', e.target.checked);
+        rowEl.classList.toggle('ring-1', e.target.checked);
+        rowEl.classList.toggle('ring-cyan-500/20', e.target.checked);
+        rowEl.classList.toggle('border-slate-200', !e.target.checked);
+        rowEl.classList.toggle('dark:border-slate-800/80', !e.target.checked);
       }
       updateSmartSelectedCount();
     });
@@ -3246,9 +3255,9 @@ async function handleExecuteSmartAot() {
         }
 
         const updated = await adbController.compileApp(item.packageName, mode, compileOpts);
-        if (app) {
+        if (app && updated?.status) {
           app.status = updated.status;
-          app.reason = updated.reason;
+          if (updated.reason) app.reason = updated.reason;
         }
         successCount++;
       } catch (err) {

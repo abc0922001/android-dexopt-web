@@ -344,6 +344,7 @@ export function parseExtendedUsageStats(text) {
     return usageDetails.get(pkg);
   };
 
+  let currentUser = 0;
   let currentSection = 'unknown';
   let inStandbySection = false;
   let inEventsSection = false;
@@ -351,6 +352,27 @@ export function parseExtendedUsageStats(text) {
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
+
+    // Detect standalone user section header (e.g. "user=10" or "User 10:")
+    const standbyHeaderMatch = trimmed.match(/^(?:User\s+(\d+)\s+)?(?:App\s+Standby\s+States|Standby\s+Buckets|AppIdleHistory):/i);
+    if (standbyHeaderMatch) {
+      currentUser = standbyHeaderMatch[1] !== undefined ? parseInt(standbyHeaderMatch[1], 10) : 0;
+      inStandbySection = true;
+      inEventsSection = false;
+      currentSection = 'standby';
+      continue;
+    }
+
+    if (!/package\s*[=:]/i.test(trimmed)) {
+      const userHeaderMatch = trimmed.match(/^(?:user\s*=\s*(\d+)|User\s+(\d+):?)(?:\s|$)/i);
+      if (userHeaderMatch) {
+        currentUser = parseInt(userHeaderMatch[1] ?? userHeaderMatch[2], 10);
+        inStandbySection = false;
+        inEventsSection = false;
+        currentSection = 'unknown';
+        continue;
+      }
+    }
 
     // Detect section transitions
     if (/In-memory\s+daily\s+stats/i.test(trimmed) || /^Daily\s+stats/i.test(trimmed)) {
@@ -377,16 +399,16 @@ export function parseExtendedUsageStats(text) {
       inEventsSection = false;
       continue;
     }
-    if (/^(?:App\s+Standby\s+States|Standby\s+Buckets|AppIdleHistory):/i.test(trimmed)) {
-      inStandbySection = true;
-      inEventsSection = false;
-      currentSection = 'standby';
-      continue;
-    }
     if (/^(?:events|In-memory\s+events):?$/i.test(trimmed)) {
       inEventsSection = true;
       inStandbySection = false;
       currentSection = 'events';
+      continue;
+    }
+
+    const inlineUserMatch = trimmed.match(/(?:^|\s)(?:u|user)=(\d+)\b/i);
+    const lineUser = inlineUserMatch ? parseInt(inlineUserMatch[1], 10) : currentUser;
+    if (lineUser !== 0) {
       continue;
     }
 
@@ -428,7 +450,7 @@ export function parseExtendedUsageStats(text) {
     const lastTimeMatch = trimmed.match(/(?:lastTimeUsed|lastTimeVisible|lastTime)\s*[=:]\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/i);
     if (lastTimeMatch) {
       const val = (lastTimeMatch[1] || lastTimeMatch[2] || lastTimeMatch[3] || '').trim();
-      if (val && val !== '0' && val !== '1970-01-01') {
+      if (val && !/^(?:0|1970-01-01|1969-12-31)\b/.test(val)) {
         record.lastTimeUsed = val;
       }
     }
@@ -452,7 +474,7 @@ export function parseExtendedUsageStats(text) {
   for (const [pkg, record] of usageDetails.entries()) {
     const sections = perSectionLaunches.get(pkg);
     if (sections) {
-      record.launchCount = sections.weekly || sections.daily || sections.monthly || sections.unknown || sections.yearly || 0;
+      record.launchCount = sections.weekly || sections.daily || sections.unknown || 0;
     }
     if (record.launchCount === 0 && eventLaunches.has(pkg)) {
       record.launchCount = eventLaunches.get(pkg);
@@ -579,7 +601,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
       : extUsage?.standbyBucket;
     const effectiveBucket = (rawBucket !== undefined && rawBucket !== null)
       ? Number(rawBucket)
-      : ((foregroundMs > 0 || launchCount > 0) ? 20 : 45);
+      : (foregroundMs > 0 ? 20 : 45);
 
     const apkSizeBytes = typeof app.apkSizeBytes === 'number' && app.apkSizeBytes > 0
       ? app.apkSizeBytes
@@ -590,13 +612,13 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
       app.hasDmFile ||
       app.hasDmHint ||
       apkStat?.hasDmFile ||
-      (app.reason || '').toLowerCase().includes('install-dm') ||
-      (app.reason || '').toLowerCase().includes('-dm')
+      /\binstall-dm\b|-dm$/i.test(app.reason || '')
     );
 
     const installer = app.installerPackageName;
     const isPlayInstalled = installer ? SMART_AOT_CONSTANTS.PLAY_STORE_INSTALLERS.includes(installer) : false;
-    const isSideloaded = Boolean(app.isSideloaded) || (!app.isSystem && !isPlayInstalled && !hasDmFile && installer !== undefined);
+    const isWebApk = typeof pkg === 'string' && pkg.toLowerCase().startsWith('org.chromium.webapk.');
+    const isSideloaded = !isWebApk && (Boolean(app.isSideloaded) || (!app.isSystem && !isPlayInstalled && !hasDmFile && installer !== undefined));
 
     const statusNorm = String(app.status || 'unknown').toLowerCase().trim();
     const isUncompiled = ['verify', 'run-from-apk', 'vdex', 'quicken', 'extract', 'unknown'].includes(statusNorm);
@@ -756,9 +778,11 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
       item.splitInfo.featureSplitCount <= SMART_AOT_CONSTANTS.MAX_FEATURE_SPLITS_FOR_EVERYTHING;
 
     if (fitsEverythingSize && (item.isUncompiled || item.statusNorm === 'everything')) {
-      const avgSessionMs = item.launchCount > 0 ? item.foregroundMs / item.launchCount : Infinity;
+      const avgSessionMs = (item.launchCount > 0 && item.foregroundMs > 0)
+        ? item.foregroundMs / item.launchCount
+        : Infinity;
       const isShortSession =
-        (item.launchCount >= SMART_AOT_CONSTANTS.SHORT_SESSION_MIN_LAUNCHES && avgSessionMs < SMART_AOT_CONSTANTS.SHORT_SESSION_MAX_AVG_MS) ||
+        (item.foregroundMs > 0 && isActiveRecently && item.launchCount >= SMART_AOT_CONSTANTS.SHORT_SESSION_MIN_LAUNCHES && avgSessionMs < SMART_AOT_CONSTANTS.SHORT_SESSION_MAX_AVG_MS) ||
         (!hasAnyLaunchCount && item.launchCount === 0 && item.standbyBucket <= 20 && item.foregroundMs > 0 && item.foregroundMs <= SMART_AOT_CONSTANTS.FALLBACK_SHORT_SESSION_MAX_TOTAL_MS);
 
       const isSideloadActive = item.isSideloaded && isActiveRecently;

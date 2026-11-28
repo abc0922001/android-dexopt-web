@@ -480,7 +480,7 @@ export class AdbController {
 
       const pathList = Array.from(candidatePaths);
       let combinedStatOut = '';
-      const chunkSize = 140;
+      const chunkSize = 30;
       for (let i = 0; i < pathList.length; i += chunkSize) {
         const chunk = pathList.slice(i, i + chunkSize).map((p) => `'${p}'`);
         if (chunk.length === 0) continue;
