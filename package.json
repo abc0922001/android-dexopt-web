@@ -1,6 +1,6 @@
 {
   "name": "android-dexopt-web",
-  "version": "1.10.2",
+  "version": "1.10.3",
   "description": "WebADB Android ART Dexopt performance optimization management tool",
   "type": "module",
   "engines": {

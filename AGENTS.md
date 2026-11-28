@@ -160,6 +160,11 @@ npm test
 npm run build
 ```
 
+### 套件升級與 CI/CD 連動檢查（Dependency & GitHub Actions Sync）
+每次升級專案相依套件（`package.json`）或 Node.js 版本時，**必須同步檢查 `.github/workflows/deploy.yml`**：
+1. 確認 `package-lock.json` 與 `package.json` 同步更新，並滿足 CI 環境之 `node-version`（維持 LTS 穩定版）與套件 `engines` 需求。
+2. 同步檢查並維持 GitHub Pages 部署相關 Actions（`actions/checkout`、`actions/setup-node`、`actions/configure-pages`、`actions/upload-pages-artifact`、`actions/deploy-pages`）於**最新穩定主版號且彼此配對相容**，避免因舊版 `upload-pages-artifact` 使用已淘汰的 artifact API 而導致 `deploy-pages` 找不到 `github-pages` artifact 失敗。
+
 ---
 
 ## 6. Git Commit 時機與執行協議（Git Commit Protocol）
