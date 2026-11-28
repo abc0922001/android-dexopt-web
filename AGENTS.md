@@ -140,6 +140,10 @@ Android 11~17 具備工作設定檔／私密空間（`user=10`），直接解析
 - 所有對話框必須維持原生 `<dialog closedby="any">` 與安全關閉鈕 `autofocus`，禁止添加 `role="dialog"` 或 `aria-modal="true"`（見 `test/modern_web_guidance.test.js`）。
 - `index.html` 的卡片網格容器維持僅 `gridApps` 與 `gridCannotAot` 兩個 `id="grid..."` 元素，工作台清單使用 `#sectionSmartAot` / `#smartAotList`（見 `test/layout.test.js`）。
 
+### 規則 7：`cmd package compile` / `pm compile` 之 `-m` 與 `-r` 互斥規範
+- Android `PackageManagerShellCommand.runCompile()` 與 `ArtShellCommand.handleCompile()` 嚴格禁止同時傳入 `-m <filter>` 與 `-r <reason>`，否則必報 `Must specify exactly one of compilation filter ("-m"), compilation reason ("-r"), or compile layouts ("--compile-layouts")`。
+- `buildCompileCommand` 必須保證 `-m` 與 `-r` 嚴格互斥（XOR）：`-m <filter>` 本身即以 `cmdline` 互動排程執行，不得再附加 `-r cmdline`；僅當目標為 `speed-profile`（且未指定其他 filter 或為預設 `bg-dexopt` 剖析模式）時才單獨使用 `-r bg-dexopt` 觸發背景溫控執行緒池。
+
 ---
 
 ## 5. 測試與構建驗證流程（Quality Gate）

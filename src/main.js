@@ -1562,7 +1562,13 @@ async function handleStartBatch() {
     appendTerminalLog(`\n========== 批次 AOT 編譯${wasCancelled ? '已中斷' : '結束'} (成功: ${successCount}, 失敗: ${failedCount}) ==========\n`);
 
     if (!wasCancelled) {
-      showToast('批次編譯完成', `已成功最佳化 ${successCount} 個應用程式，正在同步最新狀態...`, 'info');
+      if (failedCount > 0 && successCount === 0) {
+        showToast('批次編譯失敗', `共 ${failedCount} 個應用程式編譯失敗，請檢視終端日誌。`, 'error');
+      } else if (failedCount > 0) {
+        showToast('批次編譯部分完成', `成功 ${successCount} 個，失敗 ${failedCount} 個，正在同步最新狀態...`, 'warning');
+      } else {
+        showToast('批次編譯完成', `已成功最佳化 ${successCount} 個應用程式，正在同步最新狀態...`, 'info');
+      }
     } else {
       showToast('批次編譯已中斷', `已執行 ${successCount + failedCount} 個應用程式，正在同步最新狀態...`, 'warning');
     }
@@ -3270,8 +3276,12 @@ async function handleExecuteSmartAot() {
     appendTerminalLog(`\n========== 智慧分級 AOT ${wasCancelled ? '已中斷' : '執行完成'} (成功: ${successCount}, 失敗: ${failedCount}) ==========\n`);
     if (wasCancelled) {
       showToast('智慧編譯已中斷', `已處理 ${successCount}/${targets.length} 個套件，正在同步狀態...`, 'warning');
+    } else if (failedCount > 0 && successCount === 0) {
+      showToast('智慧分級編譯失敗', `全數 ${failedCount} 個套件執行失敗，請開啟終端日誌檢視原因。`, 'error');
+    } else if (failedCount > 0) {
+      showToast('智慧分級部分完成', `已最佳化 ${successCount} 個套件（${failedCount} 個失敗）。`, 'warning');
     } else {
-      showToast('智慧分級編譯完成', `已成功最佳化 ${successCount} 個套件${failedCount > 0 ? `（${failedCount} 個失敗）` : ''}。`, 'info');
+      showToast('智慧分級編譯完成', `已成功最佳化 ${successCount} 個套件。`, 'info');
     }
 
     await refreshAppStatuses('speed-profile', { wasCancelled, isSequential: true });

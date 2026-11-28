@@ -502,3 +502,40 @@ user=10
   assert.strictEqual(usageMap.has('com.inline.work'), false);
   assert.strictEqual(usageMap.has('com.private.only'), false);
 });
+
+test('Regression: Smart AOT batch compilation with compilerReason cmdline or bg-dexopt never combines -m and -r', async () => {
+  const adb = new AdbController();
+  adb.deviceInfo = { sdk: 33 };
+  adb._supportsArtService = false;
+
+  const cmds = [];
+  adb.exec = async (cmd) => {
+    cmds.push(cmd);
+    return { stdout: 'Success\n', stderr: '', exitCode: 0 };
+  };
+
+  const batchTargets = [
+    { pkg: 'com.miui.calculator', mode: 'speed' },
+    { pkg: 'com.digibites.accubattery', mode: 'speed-profile' },
+    { pkg: 'com.cold.bloated', mode: 'verify' },
+    { pkg: 'com.short.tool', mode: 'everything' },
+  ];
+
+  for (const reason of ['cmdline', 'bg-dexopt']) {
+    for (const { pkg, mode } of batchTargets) {
+      await adb.compileApp(pkg, mode, {
+        compilerReason: reason,
+        force: true,
+        skipQueryStatus: true,
+      });
+    }
+  }
+
+  assert.strictEqual(cmds.length, 8);
+  for (const cmd of cmds) {
+    assert.ok(
+      !(cmd.includes('-m') && cmd.includes('-r')),
+      `Smart AOT command must not combine -m and -r: ${cmd.join(' ')}`
+    );
+  }
+});

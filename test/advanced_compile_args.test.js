@@ -7,15 +7,27 @@ test('buildCompileCommand supports -m everything', () => {
   assert.deepStrictEqual(cmd, ['cmd', 'package', 'compile', '-m', 'everything', '-f', 'com.example.app']);
 });
 
-test('buildCompileCommand supports -r compiler reason (hardware scheduling)', () => {
+test('buildCompileCommand supports -r compiler reason (hardware scheduling) without combining -m and -r', () => {
   const cmdDefault = buildCompileCommand('com.example.app', { filter: 'speed' });
   assert.deepStrictEqual(cmdDefault, ['cmd', 'package', 'compile', '-m', 'speed', '-f', 'com.example.app']);
 
+  // cmdline is already implied by -m <filter>; never emit -m and -r together
   const cmdCmdline = buildCompileCommand('com.example.app', { filter: 'speed', compilerReason: 'cmdline' });
-  assert.deepStrictEqual(cmdCmdline, ['cmd', 'package', 'compile', '-m', 'speed', '-r', 'cmdline', '-f', 'com.example.app']);
+  assert.deepStrictEqual(cmdCmdline, ['cmd', 'package', 'compile', '-m', 'speed', '-f', 'com.example.app']);
 
-  const cmdBg = buildCompileCommand('com.example.app', { filter: 'speed-profile', compilerReason: 'bg-dexopt' });
-  assert.deepStrictEqual(cmdBg, ['cmd', 'package', 'compile', '-m', 'speed-profile', '-r', 'bg-dexopt', '-f', 'com.example.app']);
+  const cmdCmdlineProfile = buildCompileCommand('com.example.app', { filter: 'speed-profile', compilerReason: 'cmdline' });
+  assert.deepStrictEqual(cmdCmdlineProfile, ['cmd', 'package', 'compile', '-m', 'speed-profile', '-f', 'com.example.app']);
+
+  // bg-dexopt uses -r bg-dexopt alone (omitting -m) for speed-profile or when no explicit filter is specified
+  const cmdBgProfile = buildCompileCommand('com.example.app', { filter: 'speed-profile', compilerReason: 'bg-dexopt' });
+  assert.deepStrictEqual(cmdBgProfile, ['cmd', 'package', 'compile', '-r', 'bg-dexopt', '-f', 'com.example.app']);
+
+  const cmdBgNoFilter = buildCompileCommand('com.example.app', { compilerReason: 'bg-dexopt' });
+  assert.deepStrictEqual(cmdBgNoFilter, ['cmd', 'package', 'compile', '-r', 'bg-dexopt', '-f', 'com.example.app']);
+
+  // Explicit non-profile filters (speed, everything, verify) retain -m and omit -r bg-dexopt
+  const cmdBgSpeed = buildCompileCommand('com.example.app', { filter: 'speed', compilerReason: 'bg-dexopt' });
+  assert.deepStrictEqual(cmdBgSpeed, ['cmd', 'package', 'compile', '-m', 'speed', '-f', 'com.example.app']);
 });
 
 test('buildCompileCommand supports --check-prof false', () => {
@@ -44,10 +56,13 @@ test('buildCompileCommand supports --secondary-dex', () => {
 
 test('buildCompileCommand adapts command for Android 14+ (SDK 34+) ART Service', () => {
   const cmdArt = buildCompileCommand('com.example.app', { filter: 'speed', compilerReason: 'cmdline' }, 34);
-  assert.deepStrictEqual(cmdArt, ['cmd', 'art', 'compile', '-m', 'speed', '-r', 'cmdline', '-f', 'com.example.app']);
+  assert.deepStrictEqual(cmdArt, ['cmd', 'art', 'compile', '-m', 'speed', '-f', 'com.example.app']);
+
+  const cmdArtBg = buildCompileCommand('com.example.app', { filter: 'speed-profile', compilerReason: 'bg-dexopt' }, 34);
+  assert.deepStrictEqual(cmdArtBg, ['cmd', 'art', 'compile', '-r', 'bg-dexopt', '-f', 'com.example.app']);
 
   const cmdLegacy = buildCompileCommand('com.example.app', { filter: 'speed', compilerReason: 'cmdline' }, 33);
-  assert.deepStrictEqual(cmdLegacy, ['cmd', 'package', 'compile', '-m', 'speed', '-r', 'cmdline', '-f', 'com.example.app']);
+  assert.deepStrictEqual(cmdLegacy, ['cmd', 'package', 'compile', '-m', 'speed', '-f', 'com.example.app']);
 });
 
 test('buildCompileCommand defends against command injection attacks', () => {
@@ -152,4 +167,74 @@ test('compilePackage automatically falls back from cmd art to cmd package when a
   executedCmds.length = 0;
   await controller.compilePackage('com.another.app', { filter: 'speed' });
   assert.strictEqual(executedCmds[0][1], 'package');
+});
+
+test('Regression: compilePackage never combines -m and -r across filters, secondary DEX, or pm fallback', async () => {
+  const controller = new AdbController();
+  controller.deviceInfo = { model: 'Legacy Device', release: '13', sdk: 33 };
+  controller._supportsArtService = false;
+
+  const executedCmds = [];
+  controller.exec = async (cmd) => {
+    executedCmds.push(cmd);
+    if (cmd[0] === 'cmd' && cmd[1] === 'package' && cmd.includes('com.pm.fallback')) {
+      return { stdout: '', stderr: '/system/bin/sh: cmd: not found\n', exitCode: 127 };
+    }
+    return { stdout: 'Success\n', stderr: '', exitCode: 0 };
+  };
+
+  const modes = ['speed', 'speed-profile', 'everything', 'verify'];
+  for (const mode of modes) {
+    await controller.compilePackage('com.example.test', {
+      filter: mode,
+      compilerReason: 'cmdline',
+      force: true,
+      skipQueryStatus: true,
+      appInfo: {
+        secondaryDex: [{ path: '/data/user/0/com.example.test/app.jar', status: 'speed', isOptimizable: true }],
+        hasOptimizableSecondaryDex: true,
+      },
+    });
+  }
+
+  await controller.compilePackage('com.pm.fallback', {
+    filter: 'speed',
+    compilerReason: 'cmdline',
+    force: true,
+    skipQueryStatus: true,
+  });
+
+  assert.ok(executedCmds.length >= 5);
+  for (const cmd of executedCmds) {
+    assert.ok(
+      !(cmd.includes('-m') && cmd.includes('-r')),
+      `Command must never combine -m and -r: ${cmd.join(' ')}`
+    );
+  }
+});
+
+test('Regression: compilePackage retries with -m speed-profile if -r bg-dexopt returns non-zero exit code', async () => {
+  const controller = new AdbController();
+  controller.deviceInfo = { model: 'Custom ROM', release: '13', sdk: 33 };
+  controller._supportsArtService = false;
+
+  const executedCmds = [];
+  controller.exec = async (cmd) => {
+    executedCmds.push(cmd);
+    if (cmd.includes('-r') && cmd.includes('bg-dexopt')) {
+      return { stdout: '', stderr: 'Error: bg-dexopt reason unsupported', exitCode: 1 };
+    }
+    return { stdout: 'Success\n', stderr: '', exitCode: 0 };
+  };
+
+  const res = await controller.compilePackage('com.example.profile', {
+    filter: 'speed-profile',
+    compilerReason: 'bg-dexopt',
+    force: true,
+    skipQueryStatus: true,
+  });
+
+  assert.deepStrictEqual(executedCmds[0], ['cmd', 'package', 'compile', '-r', 'bg-dexopt', '-f', 'com.example.profile']);
+  assert.deepStrictEqual(executedCmds[1], ['cmd', 'package', 'compile', '-m', 'speed-profile', '-f', 'com.example.profile']);
+  assert.strictEqual(res.status, 'speed-profile');
 });

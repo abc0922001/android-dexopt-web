@@ -773,9 +773,9 @@ export function formatCpuConfigSummary(props, mode = 'default') {
   const bgCpus = (props.bgDexoptCpuSet || props.bgCpuSet) ? ` (核心 ${props.bgDexoptCpuSet || props.bgCpuSet})` : '';
 
   if (mode === 'cmdline') {
-    return `極速全核模式：使用 ${defThreads} 執行緒${defCpus}，全速進行 AOT 編譯`;
+    return `極速全核模式：使用 ${defThreads} 執行緒${defCpus}，以 -m 指定模式全速編譯（Android 預設即為 cmdline 排程）`;
   } else if (mode === 'bg-dexopt') {
-    return `溫和降溫模式：限制使用 ${bgThreads} 執行緒${bgCpus}，降低發熱與前景干擾`;
+    return `溫和降溫模式：speed-profile 改以 -r bg-dexopt 限制使用 ${bgThreads} 執行緒${bgCpus} 降溫（其餘模式保留 -m 優先）`;
   }
 
   return `極速模式：${defThreads} 執行緒${defCpus} ｜ 省電模式：${bgThreads} 執行緒${bgCpus}`;

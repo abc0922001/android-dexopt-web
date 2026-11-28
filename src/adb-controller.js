@@ -51,17 +51,20 @@ export function buildCompileCommand(packageName, options = {}, sdkVersion = 33) 
   }
   const pkg = packageName.trim();
 
-  const filter = (options.filter || options.mode || 'speed').trim();
+  const rawFilter = options.filter ?? options.mode;
+  const hasExplicitFilter = typeof rawFilter === 'string' && rawFilter.trim().length > 0;
+  const filter = hasExplicitFilter ? rawFilter.trim() : 'speed';
   if (!/^[a-zA-Z0-9_-]+$/.test(filter)) {
     throw new Error(`無效的編譯模式 (Invalid compilation filter): "${filter}"`);
   }
 
-  const reason = options.compilerReason || options.reason;
-  if (reason && typeof reason === 'string') {
-    if (!/^[a-zA-Z0-9_-]+$/.test(reason.trim())) {
-      throw new Error(`無效的編譯原因 (Invalid compiler reason): "${reason}"`);
-    }
+  const rawReason = options.compilerReason || options.reason;
+  if (rawReason && typeof rawReason === 'string' && !/^[a-zA-Z0-9_-]+$/.test(rawReason.trim())) {
+    throw new Error(`無效的編譯原因 (Invalid compiler reason): "${rawReason}"`);
   }
+  const reason = (typeof rawReason === 'string' && rawReason.trim() && rawReason.trim() !== 'default')
+    ? rawReason.trim()
+    : '';
 
   const splitName = options.splitName || options.split;
   if (splitName && typeof splitName === 'string') {
@@ -80,10 +83,25 @@ export function buildCompileCommand(packageName, options = {}, sdkVersion = 33) 
     compileCmd.push('-c');
   }
 
-  compileCmd.push('-m', filter);
+  // Android cmd package/art compile strictly forbids combining -m (filter) and -r (reason).
+  // -m already implies reason=cmdline on interactive threads; -r bg-dexopt only applies to speed-profile.
+  const canUseBgDexoptReason = reason === 'bg-dexopt' &&
+    !options.isSecondary &&
+    options.forceExplicitFilter !== true &&
+    (!hasExplicitFilter || filter === 'speed-profile') &&
+    (!options.pmBgDexoptFilter || options.pmBgDexoptFilter === 'speed-profile');
 
-  if (reason) {
-    compileCmd.push('-r', reason.trim());
+  const useReasonFlag = Boolean(
+    reason &&
+    reason !== 'cmdline' &&
+    options.forceExplicitFilter !== true &&
+    (canUseBgDexoptReason || !hasExplicitFilter)
+  );
+
+  if (useReasonFlag) {
+    compileCmd.push('-r', reason);
+  } else {
+    compileCmd.push('-m', filter);
   }
 
   const force = options.force !== false;
@@ -684,15 +702,35 @@ export class AdbController {
 
     const compileReason = options.compilerReason || options.reason;
     const splitTarget = options.splitName || options.split;
+    const pmBgDexoptFilter = this.systemDexoptProps?.pmFilters?.['bg-dexopt'];
 
-    this.log('最佳化', `正在編譯 [${packageName}] (模式: ${filter}${compileReason ? `, 原因: ${compileReason}` : ''}${force ? ', 強制 -f' : ', 快速/無 -f'}${options.clearProfile ? ', 清空 Profile' : ''}${options.checkProfFalse || options.checkProf === false || options.checkProf === 'false' ? ', 略過 Profile 差異檢查' : ''}${splitTarget ? `, Split: ${splitTarget}` : ''})...`);
+    // cmd package compile -m <mode> [-f] <package> (strictly -m XOR -r)
+    const compileCmd = buildCompileCommand(packageName, {
+      ...options,
+      filter,
+      force,
+      pmBgDexoptFilter,
+      usePackageService: this._supportsArtService === false,
+    }, sdk);
+    const usesReasonFlag = compileCmd.includes('-r');
 
-    if (this.isDemoMode) {
-      return this._mockCompilePackage(packageName, { ...options, filter, force, reason: compileReason, splitName: splitTarget });
+    let reasonLogDesc = '';
+    if (usesReasonFlag) {
+      reasonLogDesc = `, 調度: -r ${compileReason}`;
+    } else if (compileReason === 'bg-dexopt') {
+      reasonLogDesc = `, 強制保留 -m ${filter} 避免與 -r 衝突`;
+    } else if (compileReason === 'cmdline') {
+      reasonLogDesc = ', 極速全核 cmdline';
+    } else if (compileReason && compileReason !== 'default') {
+      reasonLogDesc = `, 原因: ${compileReason}`;
     }
 
-    // cmd package compile -m <mode> [-f] <package>
-    const compileCmd = buildCompileCommand(packageName, { ...options, filter, force, usePackageService: this._supportsArtService === false }, sdk);
+    this.log('最佳化', `正在編譯 [${packageName}] (模式: ${filter}${reasonLogDesc}${force ? ', 強制 -f' : ', 快速/無 -f'}${options.clearProfile ? ', 清空 Profile' : ''}${options.checkProfFalse || options.checkProf === false || options.checkProf === 'false' ? ', 略過 Profile 差異檢查' : ''}${splitTarget ? `, Split: ${splitTarget}` : ''})...`);
+
+    if (this.isDemoMode) {
+      return this._mockCompilePackage(packageName, { ...options, filter, force, reason: usesReasonFlag ? compileReason : 'cmdline', splitName: splitTarget });
+    }
+
     /*
     if (force) {
       compileCmd.push('-f');
@@ -733,7 +771,13 @@ export class AdbController {
 
     if (shouldFallbackPackage) {
       this.log('警告', 'cmd art compile 在此裝置無法使用 (Can\'t find service: art)，自動備援改用標準 cmd package compile...');
-      const fallbackCmd = buildCompileCommand(packageName, { ...options, filter, force, usePackageService: true }, 33);
+      const fallbackCmd = buildCompileCommand(packageName, {
+        ...options,
+        filter,
+        force,
+        pmBgDexoptFilter,
+        usePackageService: true,
+      }, 33);
       try {
         res = await this.exec(fallbackCmd, { onOutput: options.onOutput });
         if (res && res.exitCode !== 0) {
@@ -754,16 +798,28 @@ export class AdbController {
 
     if (shouldFallbackPm) {
       this.log('警告', 'cmd package 失敗或不存在，自動備援改用舊版 pm compile...');
-      const pmCmd = ['pm', 'compile'];
-      if (options.clearProfile) pmCmd.push('-c');
-      pmCmd.push('-m', filter);
-      if (compileReason) pmCmd.push('-r', compileReason.trim());
-      if (force) pmCmd.push('-f');
-      if (options.checkProfFalse || options.checkProf === false || options.checkProf === 'false') pmCmd.push('--check-prof', 'false');
-      if (splitTarget) pmCmd.push('--split', splitTarget.trim());
-      if (options.isSecondary) pmCmd.push('--secondary-dex');
-      pmCmd.push(packageName);
+      const pkgFallbackCmd = buildCompileCommand(packageName, {
+        ...options,
+        filter,
+        force,
+        pmBgDexoptFilter,
+        usePackageService: true,
+      }, 33);
+      const pmCmd = ['pm', ...pkgFallbackCmd.slice(2)];
       res = await this.exec(pmCmd, { onOutput: options.onOutput });
+    }
+
+    if (usesReasonFlag && res && res.exitCode !== 0 && !this._batchCancelled) {
+      this.log('警告', `-r ${compileReason} 在此裝置執行失敗，自動改以 -m ${filter} 重試...`);
+      const explicitFilterCmd = buildCompileCommand(packageName, {
+        ...options,
+        filter,
+        force,
+        forceExplicitFilter: true,
+        usePackageService: this._supportsArtService === false || shouldFallbackPm,
+      }, this._supportsArtService === false ? 33 : sdk);
+      const retryCmd = shouldFallbackPm ? ['pm', ...explicitFilterCmd.slice(2)] : explicitFilterCmd;
+      res = await this.exec(retryCmd, { onOutput: options.onOutput });
     }
 
     if (res && res.exitCode !== 0 && !options.skipThrowOnError) {
@@ -793,7 +849,10 @@ export class AdbController {
         usePackageService: this._supportsArtService === false,
       }, secSdk);
       try {
-        await this.exec(secCmd, { onOutput: options.onOutput });
+        const secRes = await this.exec(secCmd, { onOutput: options.onOutput });
+        if (secRes && secRes.exitCode !== 0) {
+          this.log('警告', `[${packageName}] --secondary-dex 編譯回傳非零狀態 (exit=${secRes.exitCode}): ${(secRes.stderr || secRes.stdout || '').trim()}`);
+        }
       } catch (secErr) {
         this.log('警告', `[${packageName}] --secondary-dex 編譯略過或受限: ${secErr.message}`);
       }
@@ -803,7 +862,7 @@ export class AdbController {
       this.log('完成', `[${packageName}] 編譯指令已送出 (批次模式略過單一 dumpsys 查詢)`);
       return {
         status: filter,
-        reason: options.reason || 'cmdline',
+        reason: usesReasonFlag ? compileReason : 'cmdline',
         hasCode: true,
       };
     }
@@ -816,7 +875,7 @@ export class AdbController {
     // Safety fallback: if command execution succeeded, never degrade a valid app to N/A / no-code
     if (updated.status === 'unknown' || updated.status === 'N/A') {
       updated.status = filter;
-      updated.reason = options.reason || 'cmdline';
+      updated.reason = usesReasonFlag ? compileReason : 'cmdline';
       updated.hasCode = true;
     }
 
