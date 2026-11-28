@@ -3,15 +3,24 @@
 [![Deploy to GitHub Pages](https://github.com/abc0922001/android-dexopt-web/actions/workflows/deploy.yml/badge.svg)](https://github.com/abc0922001/android-dexopt-web/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-純前端 WebADB Android ART Dexopt 效能最佳化管理工具。透過瀏覽器 WebUSB API 與 Android 裝置進行 ADB 通訊，提供視覺化的 ART 編譯狀態檢視、常用度與使用時間智慧排序、用戶/系統分類、單一/批次 App 手動編譯（`speed` / `speed-profile`）、應用程式強制停止（Force Stop），以及全局觸發系統級 `bg-dexopt-job`。
+純前端 WebADB Android ART Dexopt 效能最佳化管理工具。透過瀏覽器 WebUSB API 與 Android 裝置進行 ADB 通訊，提供視覺化的 ART 編譯狀態檢視、**智慧分級編譯（Smart Adaptive AOT）**與 RAM/ZRAM 安全閥保護、過度編譯降級瘦身、多尺度對數衰減常用度排序、用戶/系統分類、單一/批次 App 手動編譯（`speed` / `speed-profile` / `everything`）、應用程式強制停止（Force Stop），以及全局觸發系統級 `bg-dexopt-job`。
 
 ---
 
 ## 🌟 核心功能特色
 
 * **純靜態單頁應用 (SPA)**：無需在電腦安裝 Python、Node.js 伺服器或 Android SDK 命令列工具，直接使用支援 WebUSB 的現代瀏覽器（Chrome、Edge、Brave、Opera）即可操作。
+* **智慧分級編譯與專屬工作台 (Smart Adaptive AOT)**：
+  * **低延遲特徵採集**：連線掃描時整合 `pm list packages -f -i`（安裝來源）、`dumpsys usagestats`（啟動頻率、待機分組與 `user=0` 多用戶隔離）、單次 `sh -c` 複合探測（預設/啟用輸入法、預設桌面啟動器、`SystemUI`、`/proc/meminfo` 記憶體與 ZRAM 水位）及分批 `stat`（APK 總體積與 `.dm` 雲端剖析檔），權限受限時自動優雅降級。
+  * **四級決策與記憶體安全閥**：
+    * `everything`（嚴格配額制，全機上限 8 席且具備重整冪等性）：鎖定短時高頻啟動（< 60 MB）或側載活躍工具；當 `MemTotal <= 8 GB` 或 `ZRAM > 85%` 時自動觸發安全閥降級為 `speed`。
+    * `speed`：優先確保核心互動組件（`<= 120 MB` 之輸入法、預設桌面、`SystemUI`）與高頻輕量工具零 JIT 卡頓。
+    * `speed-profile`：將大型活躍應用（`>= 50 MB` 或含大量動態 Split）與 `GMS` / `Google Play 商店` 鎖定於剖析導向模式，維持 4KB 頁面局部性並防止 I-Cache 與 ZRAM 污染。
+    * `skip` 與**過度編譯降級瘦身**：忽略冷門與純背景系統服務；大型過度編譯套件直接以 `-m speed-profile -f` 降級（保留本地 `.prof` 熱點），冷門非系統過度編譯套件則以 `-m verify -f` 回收空間。
+  * **工作台互動控制**：提供 RAM / ZRAM 水位摘要卡片、子分級篩選、已達最佳狀態預設免勾選重編、單列目標模式下拉覆寫、重新整理分析與隨時中斷執行。
 * **高階智慧分層掃描 (Smart App Categorization)**：
-  * **常用應用 (Frequently Used)**：智慧評分整合 `dumpsys usagestats` 前景活躍度統計與桌面啟動器（Launcher）活動，精準收錄最常用的 20~25 款核心應用，並標註近期前景使用時間（如 `⏱️ 1h 30m`）。
+  * **Smart AOT**：智慧分級工作台與推薦待最佳化數量徽章。
+  * **常用應用 (Frequently Used)**：多尺度對數衰減評分整合 `dumpsys usagestats` 前景活躍度與桌面啟動器（Launcher）活動，收錄最常用的前 50 款核心應用，並標註近期前景使用時間（如 `⏱️ 1h 30m`）與優先級評分。
   * **用戶安裝應用 (User Apps)**：自動區隔使用者自 Google Play 或手動安裝的第三方應用程式。
   * **系統內建應用 (System Apps)**：清晰識別系統預載與底層架構應用程式。
   * **一般應用 (General)**：完整收錄其餘可進行 AOT 編譯的背景服務與工具程式。
@@ -33,9 +42,11 @@
   * 若在 `speed-profile` 模式下因尚無 Profile 暫退回 `verify`，系統將自動把該 App 的按鈕切換為醒目的琥珀色 `Optimize (speed)`，方便一鍵補行完整編譯。
 * **寬螢幕最佳化排版 (Wide-screen & Ultrawide Responsive)**：
   * 針對 21:9 超寬螢幕（如 2560×1080）與各類解析度進行格線自適應優化，完整呈現長名稱與套件名稱不截斷。
-* **雙重編譯模式選擇器 (Dexopt Mode Selector)**：
+* **三段編譯模式選擇器 (Dexopt Mode Selector)**：
   * **`speed`**：完整 AOT 編譯所有位元碼，啟動速度最快，但消耗較多儲存空間。
   * **`speed-profile`**：依據 JIT 熱點設定檔進行重點編譯，平衡空間與效能（同系統預設）。
+  * **`everything`**：強制全量編譯所有類別與方法（含靜態初始化與超大方法），追求零 JIT，空間佔用最大。
+  * 支援進階溫控與硬體調度設定（`-r cmdline` / `bg-dexopt`）、次要 DEX（`--secondary-dex`）自動最佳化與 Root 專家級 `dex2oat` 調校。
 * **全域系統排程控制**：支援一鍵觸發 Android 系統級 `bg-dexopt-job`，並提供隨時中斷任務（`cancel-bg-dexopt-job`）機制。
 * **即時終端輸出抽屜 (Live Terminal Drawer)**：即時串流顯示所有 ADB 指令輸出、執行時間與狀態，支援一鍵複製與清空。
 * **明暗雙色主題 (Dark / Light Mode)**：完美適配高對比深色與淺色精緻介面，自動偵測系統喜好並持久化設定。
