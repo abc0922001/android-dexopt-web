@@ -3,7 +3,7 @@
 [![Deploy to GitHub Pages](https://github.com/abc0922001/android-dexopt-web/actions/workflows/deploy.yml/badge.svg)](https://github.com/abc0922001/android-dexopt-web/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-純前端 WebADB Android ART Dexopt 效能最佳化管理工具。透過瀏覽器 WebUSB API 與 Android 裝置進行 ADB 通訊，提供視覺化的 ART 編譯狀態檢視、**智慧分級編譯（Smart Adaptive AOT）**與 RAM/ZRAM 安全閥保護、過度編譯降級瘦身、多尺度對數衰減常用度排序、用戶/系統分類、單一/批次 App 手動編譯（`speed` / `speed-profile` / `everything`）、應用程式強制停止（Force Stop），以及全局觸發系統級 `bg-dexopt-job`。
+純前端 WebADB Android ART Dexopt 效能最佳化管理工具。透過瀏覽器 WebUSB API 與 Android 裝置進行 ADB 通訊，提供視覺化的 ART 編譯狀態檢視、**智慧分級編譯（Smart Adaptive AOT）** 與 RAM/ZRAM 安全閥保護、過度編譯降級瘦身、多尺度對數衰減常用度排序、用戶/系統分類、單一/批次 App 手動編譯（`speed` / `speed-profile` / `everything`）、應用程式強制停止（Force Stop），以及全局觸發系統級 `bg-dexopt-job`。
 
 ---
 

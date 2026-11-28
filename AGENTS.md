@@ -6,7 +6,7 @@
 
 ## 1. 專案概述與架構定位（Overview & Architecture）
 
-`Android Dexopt Studio Web` 是一套**純前端、零後端（Pure Client-side, Zero Backend）**的 Android ART (Android Runtime) Dexopt AOT 編譯效能管理工具。
+`Android Dexopt Studio Web` 是一套**純前端、零後端（Pure Client-side, Zero Backend）** 的 Android ART (Android Runtime) Dexopt AOT 編譯效能管理工具。
 
 ### 核心運作機制：
 1. **WebUSB 直連：** 透過瀏覽器的 WebUSB API 與 `@yume-chan/adb` (Tango ADB) 實作 ADB 協定，在不需要電腦安裝 ADB 指令列工具的情況下，直接透過瀏覽器與手機溝通。
@@ -178,11 +178,11 @@ npm run build
 在執行 `git commit` 前，你必須於背景執行以下自我檢驗：
 1. 執行 `git status` 與 `git diff`，確認 Staged 變更僅包含該任務的最小相關檔案。
 2. 確認此 Commit 具備**可獨立編譯性**與**可安全回滾性（Revertible）**。
-3. 確認 Commit Message **嚴格使用正體中文（繁體中文）**撰寫。
+3. 確認 Commit Message **嚴格使用正體中文（繁體中文）** 撰寫。
 4. **確認已修改版本號：每次更新必須依變更性質同步遞增 `package.json` 與 `src/version.js` 的版本號（符合 SemVer 規範）。**
 
 ### 4. 訊息語言與格式規範（Commit Message Language & Format）
-* **強制使用正體中文：** 所有 Git Commit Message（包含標題與內文說明）**一律強制使用正體中文（繁體中文）**撰寫，嚴禁使用簡體中文或純英文 Commit（Conventional Commits 類型標籤如 `feat:`、`fix:` 可保留英文前綴）。
+* **強制使用正體中文：** 所有 Git Commit Message（包含標題與內文說明）**一律強制使用正體中文（繁體中文）** 撰寫，嚴禁使用簡體中文或純英文 Commit（Conventional Commits 類型標籤如 `feat:`、`fix:` 可保留英文前綴）。
 * **格式範例：**
   - `feat: 支援快速 AOT 模式 (僅處理 verify 應用且不加 -f)`
   - `fix: 修復平板模式卡片標題擠壓與排版過窄問題`
