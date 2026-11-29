@@ -767,7 +767,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
         baseResult.reason = `${roleLabel}體積超過 120 MB (${item.apkSizeFormatted})，改採剖析導向兼顧記憶體 -> speed-profile`;
       } else {
         baseResult.recommendedFilter = 'speed';
-        baseResult.reason = `${roleLabel}，低延遲優先確保零 JIT 卡頓 -> speed`;
+        baseResult.reason = `${roleLabel}，低延遲優先確保零 JIT 頓挫 -> speed`;
       }
       results.push(baseResult);
       continue;
@@ -778,7 +778,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
       baseResult.recommendedFilter = 'speed-profile';
       baseResult.reason = pkg === 'com.google.android.gms'
         ? 'Google Play 核心服務，維持頁面局部性防 ZRAM 膨脹 -> speed-profile'
-        : 'Google Play 商店核心組件，維持頁面局部性 -> speed-profile';
+        : 'Google Play 商店核心元件，維持頁面局部性 -> speed-profile';
       results.push(baseResult);
       continue;
     }

@@ -215,7 +215,7 @@ export class AdbController {
     try {
       connection = await device.connect();
     } catch (err) {
-      this.log('錯誤', `USB 接口佔用失敗: ${err.message}`);
+      this.log('錯誤', `USB 介面佔用失敗: ${err.message}`);
       if (err.name === 'NetworkError' || err.message?.includes('claimInterface') || err.message?.includes('claim')) {
         throw new Error('無法存取 USB 介面！電腦本機可能正在運行 ADB Server，請在終端機執行 `adb kill-server` 後再重試。');
       }
@@ -653,7 +653,7 @@ export class AdbController {
     }
 
     this.bgDexoptRunning = true;
-    this.log('系統最佳化', '開始觸發全局 bg-dexopt-job...');
+    this.log('系統最佳化', '開始觸發全域 bg-dexopt-job...');
 
     try {
       if (this.isDemoMode) {
@@ -955,7 +955,7 @@ export class AdbController {
 
       if (!isLargeOrCoreProfile) {
         const msg = `[${packageName}] 尚無可用 Profile 熱點檔（實測狀態仍為 ${actualStatus || 'unknown'}），自動改用 speed 完整編譯到位...`;
-        this.log('智慧兜底', msg);
+        this.log('智慧備援', msg);
         options.onOutput?.(`ℹ️ ${msg}\n`, false);
 
         const speedRes = await this.compilePackage(packageName, {
@@ -1300,7 +1300,7 @@ export class AdbController {
    * @param {string} packageName
    */
   async forceStopApp(packageName, { onOutput } = {}) {
-    this.log('強制停止', `正在終止 [${packageName}] 之所有進程與背景服務...`);
+    this.log('強制停止', `正在終止 [${packageName}] 之所有處理程序與背景服務...`);
 
     if (this.isDemoMode) {
       await new Promise((r) => setTimeout(r, 400));
@@ -1427,7 +1427,7 @@ export class AdbController {
           hasProfile,
           lineCount: totalLineCount,
           source: permissionDenied ? 'root_file' : 'file',
-          detail: `${totalLineCount} 行熱點代碼`,
+          detail: `${totalLineCount} 行熱點程式碼`,
         };
       }
 
@@ -1459,7 +1459,7 @@ export class AdbController {
             permissionDenied: true,
           };
         } else {
-          this.log('Profile 檢查', `[${packageName}] 受 Android SELinux 權限保護 (Permission denied)，系統當前狀態為 ${status || 'verify'} (未生效熱點，建議 speed 編譯)`);
+          this.log('Profile 檢查', `[${packageName}] 受 Android SELinux 權限保護 (Permission denied)，系統目前狀態為 ${status || 'verify'} (未生效熱點，建議 speed 編譯)`);
           return {
             hasProfile: false,
             lineCount: 0,
@@ -1523,7 +1523,7 @@ export class AdbController {
 
       if (!isLargeOrCoreProfile) {
         const upMsg = `[${packageName}] 尚無可用 Profile 熱點檔，自動改用 speed 完整編譯到位...`;
-        this.log('智慧兜底', upMsg);
+        this.log('智慧備援', upMsg);
         options.onOutput?.(`ℹ️ ${upMsg}\n`, false);
         const speedRes = await this._mockCompilePackage(packageName, { ...options, filter: 'speed', force: true });
         return { ...speedRes, finalMode: 'speed', runtimeOutcome: 'upgraded_to_speed_no_profile' };

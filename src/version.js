@@ -2,7 +2,7 @@
  * Global Semantic Version of Android Dexopt Studio Web (SemVer: Major.Minor.Patch)
  * Synchronized with package.json version
  */
-export const APP_VERSION = '1.10.3';
+export const APP_VERSION = '1.10.4';
 
 /**
  * Returns the version string with 'v' prefix

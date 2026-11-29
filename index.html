@@ -46,7 +46,7 @@
             <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Android Dexopt Studio Web
             </h1>
-            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.10.3</span>
+            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.10.4</span>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400">
             WebUSB ART AOT Compiler & Package Manager
@@ -148,7 +148,7 @@
           </button>
 
           <!-- Batch Force Stop -->
-          <button id="btnBatchForceStop" aria-label="批次強制停止應用程式" title="依範圍批次強制停止多個應用程式，使最新編譯代碼即刻生效" class="px-3.5 py-3 rounded-xl font-semibold text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-all cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">
+          <button id="btnBatchForceStop" aria-label="批次強制停止應用程式" title="依範圍批次強制停止多個應用程式，使最新編譯機器碼即刻生效" class="px-3.5 py-3 rounded-xl font-semibold text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-all cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">
             <svg class="w-4 h-4 text-rose-500 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z"/></svg>
             <span>全部強制停止</span>
           </button>
@@ -483,7 +483,7 @@
                 勾選推薦變更
               </button>
               <button id="btnSmartSelectVisible" type="button" class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium cursor-pointer transition-colors">
-                全選當前
+                全選目前項目
               </button>
               <button id="btnSmartClearSelection" type="button" class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium cursor-pointer transition-colors">
                 取消全選
@@ -544,7 +544,7 @@
       <div class="flex items-center gap-2">
         <span class="font-semibold text-slate-600 dark:text-slate-400">Android Dexopt Studio Web</span>
         <span class="opacity-40">•</span>
-        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.10.3</span>
+        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.10.4</span>
       </div>
       <div>
         <span>純前端 WebUSB 直連 • 免安裝 ADB • 離線 PWA 支援</span>
@@ -657,7 +657,7 @@
       <div id="batchDirectNotice" class="text-xs p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-950 dark:text-cyan-200 flex items-start gap-2">
         <svg class="w-4 h-4 text-cyan-500 shrink-0 mt-0.5 fill-current" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
         <span class="leading-relaxed">
-          <strong>全機模式提示：</strong>原生 <code class="font-mono px-1 py-0.5 rounded bg-cyan-500/20 text-cyan-700 dark:text-cyan-300">-a</code> 旗標將直接由 Android 系統原生編譯<strong>全機所有應用程式</strong>（含用戶安裝與系統應用），無需手動挑選範圍。
+          <strong>全機模式提示：</strong>原生 <code class="font-mono px-1 py-0.5 rounded bg-cyan-500/20 text-cyan-700 dark:text-cyan-300">-a</code> 旗標將直接由 Android 系統原生編譯<strong>全機所有應用程式</strong>（含使用者安裝與系統應用），無需手動挑選範圍。
         </span>
       </div>
 
@@ -671,7 +671,7 @@
             <input type="radio" name="batchScope" value="user" checked class="text-cyan-500 focus:ring-cyan-500" />
             <div class="flex-1 flex items-center justify-between">
               <div>
-                <span class="font-semibold text-slate-900 dark:text-slate-100">僅用戶自己安裝的 App</span>
+                <span class="font-semibold text-slate-900 dark:text-slate-100">僅使用者自行安裝的 App</span>
                 <span class="ml-1 text-[11px] text-cyan-600 dark:text-cyan-400 font-medium">(推薦，通常最立竿見影)</span>
               </div>
               <span id="batchScopeUserCount" class="text-slate-500 dark:text-slate-400 font-mono text-xs">0 個</span>
@@ -683,7 +683,7 @@
             <div class="flex-1 flex items-center justify-between">
               <div>
                 <span class="font-semibold text-slate-900 dark:text-slate-100">全部支援的 App</span>
-                <span class="ml-1 text-[11px] text-slate-500 dark:text-slate-400">(含用戶安裝與系統內建)</span>
+                <span class="ml-1 text-[11px] text-slate-500 dark:text-slate-400">(含使用者安裝與系統內建)</span>
               </div>
               <span id="batchScopeAllCount" class="text-slate-500 dark:text-slate-400 font-mono text-xs">0 個</span>
             </div>
@@ -762,7 +762,7 @@
         <div class="space-y-2 text-xs">
           <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer">
             <input type="radio" name="forceStopScope" value="user" checked class="text-rose-500 focus:ring-rose-500" />
-            <span class="font-medium text-slate-900 dark:text-slate-100">僅用戶安裝的 App (推薦)</span>
+            <span class="font-medium text-slate-900 dark:text-slate-100">僅使用者安裝的 App (推薦)</span>
           </label>
           <label class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer">
             <input type="radio" name="forceStopScope" value="all" class="text-rose-500 focus:ring-rose-500" />
@@ -806,7 +806,7 @@
           <span>⚡ 標準檢查機制（免 Root）：</span>
         </div>
         <ul class="list-disc list-inside space-y-1 text-[11px] text-indigo-800 dark:text-indigo-300">
-          <li><strong>導出快照：</strong>執行 <code class="px-1 py-0.5 bg-indigo-500/20 rounded font-mono">cmd package dump-profiles &lt;package&gt;</code> 將 ART 記憶體熱點寫出。</li>
+          <li><strong>匯出快照：</strong>執行 <code class="px-1 py-0.5 bg-indigo-500/20 rounded font-mono">cmd package dump-profiles &lt;package&gt;</code> 將 ART 記憶體熱點寫出。</li>
           <li><strong>檢視內容：</strong>讀取 <code class="px-1 py-0.5 bg-indigo-500/20 rounded font-mono">/data/misc/profman/&lt;package&gt;.txt</code> 行數，大於 0 行代表已有熱點資料。</li>
           <li><strong>智慧顯示：</strong>有 Profile 者按鈕顯示 <strong class="text-emerald-700 dark:text-emerald-300 font-mono">speed-profile 編譯</strong>；無 Profile 者自動轉為 <strong class="text-amber-700 dark:text-amber-300 font-mono">speed 編譯</strong>。</li>
         </ul>
@@ -1113,7 +1113,7 @@
               裝置 ART / dex2oat 硬體調度診斷
             </h3>
             <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              讀取系統底層 dalvik.vm 與 pm.dexopt 參數，掌握當前 CPU 綁核與執行緒配置
+              讀取系統底層 dalvik.vm 與 pm.dexopt 參數，掌握目前 CPU 綁核與執行緒配置
             </p>
           </div>
         </div>

@@ -1016,7 +1016,7 @@ function createAppCardHtml(app) {
   // System vs User App badge
   const typeBadge = app.isSystem
     ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-300 dark:border-slate-700" title="系統內建應用程式">系統內建</span>`
-    : `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 border border-sky-200 dark:border-sky-800" title="用戶自己安裝的應用程式">用戶安裝</span>`;
+    : `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 border border-sky-200 dark:border-sky-800" title="使用者自行安裝的應用程式">使用者安裝</span>`;
 
   // Split APK badge
   let splitBadge = '';
@@ -2016,7 +2016,7 @@ async function handleStartBatchCheckProfile() {
   // UI state updates
   el.batchProgressBarContainer?.classList.remove('hidden');
   if (el.batchProgressTitle) {
-    const scopeLabel = scope === 'frequently_used' ? '常用' : scope === 'user' ? '用戶安裝' : '全部';
+    const scopeLabel = scope === 'frequently_used' ? '常用' : scope === 'user' ? '使用者安裝' : '全部';
     el.batchProgressTitle.textContent = `檢查 App Profile 熱點資料中 (${scopeLabel}範圍)`;
   }
   el.btnFastAot?.setAttribute('disabled', 'true');
@@ -2149,7 +2149,7 @@ function openBatchForceStopModal() {
   el.forceStopGoogleSearchLink?.classList.add('hidden');
   if (el.forceStopModalDesc) {
     el.forceStopModalDesc.innerHTML = `
-      批次強制停止將依所選範圍，逐一終止應用程式的所有背景進程與快取服務。這能確保剛編譯完畢的 AOT 最佳化機器碼在下次啟動時被立即重新載入。
+      批次強制停止將依所選範圍，逐一終止應用程式的所有背景處理程序與快取服務。這能確保剛編譯完畢的 AOT 最佳化機器碼在下次啟動時被立即重新載入。
     `;
   }
   el.forceStopScopeContainer?.classList.remove('hidden');
@@ -2234,7 +2234,7 @@ el.btnTriggerBgDexopt.addEventListener('click', async () => {
     await adbController.triggerBgDexoptJob({
       onOutput: (chunk) => appendTerminalLog(chunk),
     });
-    showToast('背景最佳化完成', '系統全局 bg-dexopt-job 已執行完畢，正在重新整理清單...', 'info');
+    showToast('背景最佳化完成', '系統全域 bg-dexopt-job 已執行完畢，正在重新整理清單...', 'info');
     await startAppScan();
   } catch (err) {
     showToast('背景最佳化錯誤', err.message, 'error');
@@ -2338,7 +2338,7 @@ function updateQueueUi(items = queueManager.items) {
 
           const typeBadge = item.isSystem
             ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60 shrink-0" title="${escapeHtml(item.path || '系統預載應用')}">系統預載</span>`
-            : `<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60 shrink-0" title="${escapeHtml(item.path || '用戶安裝應用')}">用戶安裝</span>`;
+            : `<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/60 shrink-0" title="${escapeHtml(item.path || '使用者安裝應用')}">使用者安裝</span>`;
 
           return `
             <tr class="hover:bg-slate-100/50 dark:hover:bg-slate-800/40 transition-colors">
@@ -2754,7 +2754,7 @@ el.btnClearAndReprofile?.addEventListener('click', () => {
   closeSplitModal();
 
   appendTerminalLog(`\n[Profile 洗白] 正在對 ${app.displayName} (${app.packageName}) 下達 -c -m verify...\n`);
-  showToast('Profile 洗白中', `正在重置 [${app.displayName}] 的 Profile，並編譯為 verify...`, 'info');
+  showToast('Profile 重置中', `正在清除 [${app.displayName}] 的 Profile，並重新編譯為 verify...`, 'info');
 
   const options = {
     clearProfile: true,
@@ -3306,7 +3306,7 @@ async function handleExecuteSmartAot() {
     }
 
     const wasCancelled = !state.isBatchRunning;
-    appendTerminalLog(`\n========== 智慧分級 AOT ${wasCancelled ? '已中斷' : '執行完成'} (成功: ${successCount}, 自動兜底/狀態收斂: ${fallbackCount}, 失敗: ${failedCount}) ==========\n`);
+    appendTerminalLog(`\n========== 智慧分級 AOT ${wasCancelled ? '已中斷' : '執行完成'} (成功: ${successCount}, 自動備援／狀態收斂: ${fallbackCount}, 失敗: ${failedCount}) ==========\n`);
     if (wasCancelled) {
       showToast('智慧編譯已中斷', `已處理 ${successCount}/${targets.length} 個套件，正在同步狀態...`, 'warning');
     } else if (failedCount > 0 && successCount === 0) {
@@ -3314,7 +3314,7 @@ async function handleExecuteSmartAot() {
     } else if (failedCount > 0) {
       showToast('智慧分級部分完成', `已最佳化 ${successCount} 個套件（${failedCount} 個失敗）。`, 'warning');
     } else if (fallbackCount > 0) {
-      showToast('智慧分級編譯已一次到位', `已最佳化 ${successCount} 個套件（含 ${fallbackCount} 個無熱點自動兜底／狀態收斂）。`, 'info');
+      showToast('智慧分級編譯已一次到位', `已最佳化 ${successCount} 個套件（含 ${fallbackCount} 個無熱點自動備援／狀態收斂）。`, 'info');
     } else {
       showToast('智慧分級編譯完成', `已成功最佳化 ${successCount} 個套件。`, 'info');
     }
