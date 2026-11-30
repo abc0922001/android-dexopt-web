@@ -6,6 +6,59 @@
 const MB = 1024 * 1024;
 const GIB = 1024 * 1024 * 1024;
 
+export const RAM_TIER_PROFILES = {
+  '4_6gb': {
+    tierKey: '4_6gb',
+    tierLabel: '4–6 GB 節流策略',
+    everythingQuotaCap: 0,
+    speedCap: 12,
+    largeAppMinBytes: 40 * MB,
+    everythingMaxBytes: 0,
+    coreRoleMaxBytes: 90 * MB,
+    isLowRamDevice: true,
+  },
+  '8gb': {
+    tierKey: '8gb',
+    tierLabel: '8 GB 保守策略',
+    everythingQuotaCap: 0,
+    speedCap: 15,
+    largeAppMinBytes: 45 * MB,
+    everythingMaxBytes: 0,
+    coreRoleMaxBytes: 100 * MB,
+    isLowRamDevice: true,
+  },
+  '12gb': {
+    tierKey: '12gb',
+    tierLabel: '12 GB 均衡策略',
+    everythingQuotaCap: 8,
+    speedCap: 25,
+    largeAppMinBytes: 50 * MB,
+    everythingMaxBytes: 60 * MB,
+    coreRoleMaxBytes: 120 * MB,
+    isLowRamDevice: false,
+  },
+  '16gb': {
+    tierKey: '16gb',
+    tierLabel: '16 GB 旗艦策略',
+    everythingQuotaCap: 14,
+    speedCap: 40,
+    largeAppMinBytes: 70 * MB,
+    everythingMaxBytes: 80 * MB,
+    coreRoleMaxBytes: 150 * MB,
+    isLowRamDevice: false,
+  },
+  '24gb': {
+    tierKey: '24gb',
+    tierLabel: '24 GB+ 極致策略',
+    everythingQuotaCap: 20,
+    speedCap: 55,
+    largeAppMinBytes: 90 * MB,
+    everythingMaxBytes: 100 * MB,
+    coreRoleMaxBytes: 180 * MB,
+    isLowRamDevice: false,
+  },
+};
+
 export const SMART_AOT_CONSTANTS = {
   MB,
   GIB,
@@ -19,8 +72,7 @@ export const SMART_AOT_CONSTANTS = {
   SHORT_SESSION_MAX_AVG_MS: 30_000,
   FALLBACK_SHORT_SESSION_MAX_TOTAL_MS: 180_000,
   EVERYTHING_QUOTA_CAP: 8,
-  LOW_RAM_THRESHOLD_BYTES: Math.round(8.4 * GIB),
-  ZRAM_HIGH_WATERMARK_PERCENT: 85,
+  LOW_RAM_THRESHOLD_BYTES: Math.round(8.5 * GIB),
   TOP_FREQUENT_PERCENTILE: 0.30,
   TOP_FREQUENT_CAP: 25,
   CORE_SYSTEM_UI_PACKAGES: ['com.android.systemui'],
@@ -116,34 +168,108 @@ export function isKnownLargePackage(packageName) {
   return KNOWN_LARGE_PACKAGE_PREFIXES.some((prefix) => packageName.startsWith(prefix));
 }
 
+function formatCapacityGb(bytes) {
+  if (!bytes || bytes <= 0) return '未知';
+  const gib = bytes / GIB;
+  if (gib < 0.9) return `${Math.max(1, Math.round(bytes / MB))} MB`;
+  const rounded = Math.round(gib);
+  if (Math.abs(gib - rounded) <= 0.6) return `${rounded} GB`;
+  return `${gib.toFixed(1)} GB`;
+}
+
 /**
- * Parse `/proc/meminfo` output for RAM tier and ZRAM saturation
+ * Parse static ZRAM & VM sysctl/sysfs configuration
  * @param {string} text
  * @returns {{
+ *   swappiness: number|null,
+ *   pageCluster: number|null,
+ *   compAlgorithm: string|null,
+ *   disksizeBytes: number,
+ *   available: boolean
+ * }}
+ */
+export function parseZramConfig(text) {
+  const empty = {
+    swappiness: null,
+    pageCluster: null,
+    compAlgorithm: null,
+    disksizeBytes: 0,
+    available: false,
+  };
+  if (!text || typeof text !== 'string') return empty;
+
+  let swappiness = null;
+  let pageCluster = null;
+  let compAlgorithm = null;
+  let disksizeBytes = 0;
+
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = trimmed.slice(0, eqIdx).trim().toLowerCase();
+    const val = trimmed.slice(eqIdx + 1).trim();
+    if (!val) continue;
+
+    if (key === 'swappiness' && /^\d+$/.test(val)) {
+      swappiness = parseInt(val, 10);
+    } else if ((key === 'page_cluster' || key === 'pagecluster') && /^\d+$/.test(val)) {
+      pageCluster = parseInt(val, 10);
+    } else if (key === 'comp_algorithm' || key === 'compalgorithm') {
+      const bracketMatch = val.match(/\[([a-zA-Z0-9_.-]+)\]/);
+      if (bracketMatch && bracketMatch[1]) {
+        compAlgorithm = bracketMatch[1].toLowerCase();
+      } else {
+        const firstToken = val.split(/\s+/)[0];
+        if (firstToken && /^[a-zA-Z0-9_.-]+$/.test(firstToken)) {
+          compAlgorithm = firstToken.toLowerCase();
+        }
+      }
+    } else if (key === 'disksize' && /^\d+$/.test(val)) {
+      disksizeBytes = parseInt(val, 10);
+    }
+  }
+
+  const available = swappiness !== null || pageCluster !== null || compAlgorithm !== null || disksizeBytes > 0;
+  return {
+    swappiness,
+    pageCluster,
+    compAlgorithm,
+    disksizeBytes,
+    available,
+  };
+}
+
+/**
+ * Parse `/proc/meminfo` static capacity fields (ignores transient SwapFree / MemAvailable)
+ * @param {string} text
+ * @param {object|null} [zramConfig]
+ * @returns {{
  *   memTotalBytes: number,
- *   memAvailableBytes: number,
  *   swapTotalBytes: number,
- *   swapFreeBytes: number,
- *   swapUsedBytes: number,
- *   zramUsagePercent: number,
  *   memTotalGbDisplay: string,
+ *   swapTotalGbDisplay: string,
+ *   swappiness: number|null,
+ *   pageCluster: number|null,
+ *   compAlgorithm: string|null,
  *   isLowRamDevice: boolean,
- *   isZramHighWatermark: boolean,
  *   isMemorySafetyValveActive: boolean,
  *   available: boolean
  * }}
  */
-export function parseMemInfo(text) {
+export function parseMemInfo(text, zramConfig = null) {
+  const zram = zramConfig || parseZramConfig('');
   const empty = {
     memTotalBytes: 0,
-    memAvailableBytes: 0,
-    swapTotalBytes: 0,
-    swapFreeBytes: 0,
-    swapUsedBytes: 0,
-    zramUsagePercent: 0,
+    swapTotalBytes: zram.disksizeBytes || 0,
     memTotalGbDisplay: '未知',
+    swapTotalGbDisplay: zram.disksizeBytes > 0 ? formatCapacityGb(zram.disksizeBytes) : '未知',
+    swappiness: zram.swappiness ?? null,
+    pageCluster: zram.pageCluster ?? null,
+    compAlgorithm: zram.compAlgorithm ?? null,
     isLowRamDevice: false,
-    isZramHighWatermark: false,
     isMemorySafetyValveActive: false,
     available: false,
   };
@@ -156,18 +282,12 @@ export function parseMemInfo(text) {
   };
 
   const memTotalBytes = extractKb('MemTotal');
-  const memAvailableBytes = extractKb('MemAvailable');
-  const swapTotalBytes = extractKb('SwapTotal');
-  const swapFreeBytes = extractKb('SwapFree');
+  const rawSwapTotalBytes = extractKb('SwapTotal');
+  const swapTotalBytes = rawSwapTotalBytes > 0 ? rawSwapTotalBytes : (zram.disksizeBytes || 0);
 
   if (memTotalBytes <= 0 && swapTotalBytes <= 0) {
     return empty;
   }
-
-  const swapUsedBytes = Math.max(0, swapTotalBytes - swapFreeBytes);
-  const zramUsagePercent = swapTotalBytes > 0
-    ? Number(((swapUsedBytes / swapTotalBytes) * 100).toFixed(1))
-    : 0;
 
   let memTotalGbDisplay = '未知';
   if (memTotalBytes > 0) {
@@ -181,21 +301,107 @@ export function parseMemInfo(text) {
     else memTotalGbDisplay = `${gib.toFixed(1)} GB`;
   }
 
+  const swapTotalGbDisplay = swapTotalBytes > 0 ? formatCapacityGb(swapTotalBytes) : '未啟用';
   const isLowRamDevice = memTotalBytes > 0 && memTotalBytes <= SMART_AOT_CONSTANTS.LOW_RAM_THRESHOLD_BYTES;
-  const isZramHighWatermark = swapTotalBytes > 0 && zramUsagePercent > SMART_AOT_CONSTANTS.ZRAM_HIGH_WATERMARK_PERCENT;
 
   return {
     memTotalBytes,
-    memAvailableBytes,
     swapTotalBytes,
-    swapFreeBytes,
-    swapUsedBytes,
-    zramUsagePercent,
     memTotalGbDisplay,
+    swapTotalGbDisplay,
+    swappiness: zram.swappiness ?? null,
+    pageCluster: zram.pageCluster ?? null,
+    compAlgorithm: zram.compAlgorithm ?? null,
     isLowRamDevice,
-    isZramHighWatermark,
-    isMemorySafetyValveActive: isLowRamDevice || isZramHighWatermark,
+    isMemorySafetyValveActive: isLowRamDevice,
     available: true,
+  };
+}
+
+/**
+ * Resolve deterministic hardware & static ZRAM profile from MemTotal and VM/ZRAM config
+ * @param {object} memInfo
+ * @param {object|null} [zramConfig]
+ * @param {object} [options]
+ * @returns {object}
+ */
+export function resolveHardwareProfile(memInfo = {}, zramConfig = null, options = {}) {
+  const memBytes = Number(memInfo?.memTotalBytes || 0);
+  const gib = memBytes > 0 ? memBytes / GIB : 0;
+
+  let base;
+  if (memBytes <= 0) {
+    base = RAM_TIER_PROFILES['12gb'];
+  } else if (gib <= 6.4) {
+    base = RAM_TIER_PROFILES['4_6gb'];
+  } else if (gib <= 8.5) {
+    base = RAM_TIER_PROFILES['8gb'];
+  } else if (gib <= 12.6) {
+    base = RAM_TIER_PROFILES['12gb'];
+  } else if (gib <= 16.8) {
+    base = RAM_TIER_PROFILES['16gb'];
+  } else {
+    base = RAM_TIER_PROFILES['24gb'];
+  }
+
+  const swappiness = zramConfig?.swappiness ?? memInfo?.swappiness ?? null;
+  const pageCluster = zramConfig?.pageCluster ?? memInfo?.pageCluster ?? null;
+  const compAlgorithm = zramConfig?.compAlgorithm ?? memInfo?.compAlgorithm ?? null;
+  const swapTotalBytes = Number(memInfo?.swapTotalBytes || zramConfig?.disksizeBytes || 0);
+  const swapTotalGbDisplay = swapTotalBytes > 0 ? formatCapacityGb(swapTotalBytes) : '未啟用';
+
+  let everythingQuotaCap = base.everythingQuotaCap;
+  let largeAppMinBytes = base.largeAppMinBytes;
+  const speedCap = base.speedCap;
+  const everythingMaxBytes = base.everythingMaxBytes;
+  const coreRoleMaxBytes = base.coreRoleMaxBytes;
+
+  if (base.everythingQuotaCap > 0) {
+    if (swappiness !== null) {
+      if (swappiness > 100) {
+        everythingQuotaCap = Math.max(2, everythingQuotaCap - 2);
+      } else if (swappiness <= 60) {
+        everythingQuotaCap += 2;
+      }
+    }
+    if (compAlgorithm === 'zstd') {
+      everythingQuotaCap += 2;
+      largeAppMinBytes += 5 * MB;
+    }
+  }
+
+  if (typeof options.everythingQuotaCap === 'number') {
+    everythingQuotaCap = Math.max(0, options.everythingQuotaCap);
+  }
+
+  const tierLabel = memBytes > 0 ? base.tierLabel : '標準預設策略 (12 GB 基準)';
+  const zramSummary = swapTotalBytes > 0
+    ? (compAlgorithm ? `ZRAM ${swapTotalGbDisplay} (${compAlgorithm})` : `ZRAM ${swapTotalGbDisplay}`)
+    : 'ZRAM 未啟用';
+
+  const vmParts = [];
+  if (swappiness !== null) vmParts.push(`Swappiness ${swappiness}`);
+  if (pageCluster !== null) vmParts.push(`Page-Cluster ${pageCluster}`);
+  const vmSummary = vmParts.length > 0 ? vmParts.join(' • ') : '標準核心交換參數';
+
+  return {
+    tierKey: base.tierKey,
+    tierLabel,
+    memTotalGbDisplay: memInfo?.memTotalGbDisplay || '未知',
+    swapTotalBytes,
+    swapTotalGbDisplay,
+    swappiness,
+    pageCluster,
+    compAlgorithm,
+    zramSummary,
+    vmSummary,
+    everythingQuotaCap,
+    speedCap,
+    largeAppMinBytes,
+    everythingMaxBytes,
+    coreRoleMaxBytes,
+    isLowRamDevice: base.isLowRamDevice,
+    safetyValveActive: base.isLowRamDevice,
   };
 }
 
@@ -277,6 +483,7 @@ export function parseCombinedSmartProbe(stdout) {
     DEXOPT_HOME: '',
     DEXOPT_LAUNCHERS: '',
     DEXOPT_MEMINFO: '',
+    DEXOPT_ZRAM_CONFIG: '',
   };
 
   if (stdout && typeof stdout === 'string') {
@@ -293,6 +500,7 @@ export function parseCombinedSmartProbe(stdout) {
     }
   }
 
+  const zramConfig = parseZramConfig(sections.DEXOPT_ZRAM_CONFIG);
   return {
     systemRoles: parseSystemRoles({
       defaultImeText: sections.DEXOPT_IME_DEFAULT,
@@ -300,7 +508,8 @@ export function parseCombinedSmartProbe(stdout) {
       homeResolveText: sections.DEXOPT_HOME,
     }),
     launcherText: sections.DEXOPT_LAUNCHERS,
-    memInfo: parseMemInfo(sections.DEXOPT_MEMINFO),
+    zramConfig,
+    memInfo: parseMemInfo(sections.DEXOPT_MEMINFO, zramConfig),
   };
 }
 
@@ -572,6 +781,7 @@ export function parseBatchApkStatSizes(statText, dirToPkgMap = new Map(), fileTo
  */
 export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}) {
   const memInfo = deviceContext.memInfo || parseMemInfo('');
+  const hardwareProfile = resolveHardwareProfile(memInfo, deviceContext.zramConfig || null, options);
   const rawRoles = deviceContext.systemRoles || {};
   const systemRoles = {
     defaultImePackage: rawRoles.defaultImePackage || null,
@@ -589,9 +799,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
   const extendedUsageMap = deviceContext.extendedUsageMap instanceof Map ? deviceContext.extendedUsageMap : new Map();
   const apkStatMap = deviceContext.apkStatMap instanceof Map ? deviceContext.apkStatMap : new Map();
   const runtimeOutcomes = deviceContext.runtimeOutcomes instanceof Map ? deviceContext.runtimeOutcomes : new Map();
-  const quotaCap = typeof options.everythingQuotaCap === 'number'
-    ? options.everythingQuotaCap
-    : SMART_AOT_CONSTANTS.EVERYTHING_QUOTA_CAP;
+  const quotaCap = hardwareProfile.everythingQuotaCap;
 
   const optimizableApps = (apps || []).filter((a) => a && !a.isCannotAot);
 
@@ -671,7 +879,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     return a.foregroundMs > 0 || a.launchCount > 0;
   });
   const topFrequentLimit = Math.min(
-    SMART_AOT_CONSTANTS.TOP_FREQUENT_CAP,
+    hardwareProfile.speedCap,
     Math.ceil(activePool.length * SMART_AOT_CONSTANTS.TOP_FREQUENT_PERCENTILE)
   );
   const topFrequentSet = new Set();
@@ -708,7 +916,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     const isCoreSystemProfileRole = SMART_AOT_CONSTANTS.CORE_SYSTEM_PROFILE_PACKAGES.includes(pkg);
 
     const isLargePackage = item.hasKnownSize
-      ? (item.apkSizeBytes >= SMART_AOT_CONSTANTS.LARGE_APP_MIN_BYTES || item.splitInfo.featureSplitCount > SMART_AOT_CONSTANTS.MAX_FEATURE_SPLITS_FOR_EVERYTHING)
+      ? (item.apkSizeBytes >= hardwareProfile.largeAppMinBytes || item.splitInfo.featureSplitCount > SMART_AOT_CONSTANTS.MAX_FEATURE_SPLITS_FOR_EVERYTHING)
       : (item.splitInfo.featureSplitCount >= SMART_AOT_CONSTANTS.FALLBACK_FEATURE_SPLITS_LARGE ||
          item.splitInfo.totalSplitCount >= SMART_AOT_CONSTANTS.FALLBACK_TOTAL_SPLITS_LARGE ||
          isKnownLargePackage(pkg));
@@ -762,9 +970,10 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
 
     // Priority 1: Core Interactive Roles (IME / Launcher / SystemUI) - evaluated BEFORE large package cap
     if (isCoreInteractiveRole) {
-      if (item.hasKnownSize && item.apkSizeBytes > SMART_AOT_CONSTANTS.CORE_ROLE_MAX_BYTES) {
+      if (item.hasKnownSize && item.apkSizeBytes > hardwareProfile.coreRoleMaxBytes) {
+        const limitMb = Math.round(hardwareProfile.coreRoleMaxBytes / MB);
         baseResult.recommendedFilter = 'speed-profile';
-        baseResult.reason = `${roleLabel}體積超過 120 MB (${item.apkSizeFormatted})，改採剖析導向兼顧記憶體 -> speed-profile`;
+        baseResult.reason = `${roleLabel}體積超過 ${limitMb} MB (${item.apkSizeFormatted})，改採剖析導向兼顧記憶體 -> speed-profile`;
       } else {
         baseResult.recommendedFilter = 'speed';
         baseResult.reason = `${roleLabel}，低延遲優先確保零 JIT 頓挫 -> speed`;
@@ -773,7 +982,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
       continue;
     }
 
-    // Priority 2: Core System Profile Roles (GMS / Play Store) & Large Active Packages (>= 50 MB)
+    // Priority 2: Core System Profile Roles (GMS / Play Store) & Large Active Packages
     if (isCoreSystemProfileRole) {
       baseResult.recommendedFilter = 'speed-profile';
       baseResult.reason = pkg === 'com.google.android.gms'
@@ -789,29 +998,22 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
         baseResult.reason = item.hasKnownSize
           ? `大型活躍應用 (${item.apkSizeFormatted})，維持頁面局部性防 ZRAM 污染 -> speed-profile`
           : '大型多模組活躍應用，維持頁面局部性 -> speed-profile';
-        results.push(baseResult);
-        continue;
-      }
-      // Cold large package -> Priority 6 skip / de-bloat
-      baseResult.recommendedFilter = 'skip';
-      if (!item.isSystem && item.statusNorm === 'everything') {
-        baseResult.isOverCompiled = true;
-        baseResult.targetCompileMode = 'verify';
-        baseResult.defaultChecked = true;
-        baseResult.reason = '冷門大型套件曾設為 everything 過度編譯，建議降級為 verify 回收空間';
       } else {
-        baseResult.isAlreadyOptimal = true;
+        baseResult.recommendedFilter = 'skip';
         baseResult.reason = '冷門大型套件（無近期前景紀錄），跳過維持現狀';
       }
       results.push(baseResult);
       continue;
     }
 
-    // Priority 3: `everything` candidate pool (idempotent: includes both uncompiled and already `everything`)
-    const fitsEverythingSize = (!item.hasKnownSize || item.apkSizeBytes < SMART_AOT_CONSTANTS.EVERYTHING_MAX_BYTES) &&
+    // Priority 3: `everything` candidate pool (100% state-independent: ignores current app.status)
+    const everythingMaxBytes = hardwareProfile.everythingMaxBytes > 0
+      ? hardwareProfile.everythingMaxBytes
+      : SMART_AOT_CONSTANTS.EVERYTHING_MAX_BYTES;
+    const fitsEverythingSize = (!item.hasKnownSize || item.apkSizeBytes < everythingMaxBytes) &&
       item.splitInfo.featureSplitCount <= SMART_AOT_CONSTANTS.MAX_FEATURE_SPLITS_FOR_EVERYTHING;
 
-    if (fitsEverythingSize && (item.isUncompiled || item.statusNorm === 'everything')) {
+    if (fitsEverythingSize) {
       const avgSessionMs = (item.launchCount > 0 && item.foregroundMs > 0)
         ? item.foregroundMs / item.launchCount
         : Infinity;
@@ -830,7 +1032,7 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     }
 
     // Priority 4: Light/medium high-frequency apps -> `speed`
-    if ((!item.hasKnownSize || item.apkSizeBytes < SMART_AOT_CONSTANTS.LARGE_APP_MIN_BYTES) &&
+    if ((!item.hasKnownSize || item.apkSizeBytes < hardwareProfile.largeAppMinBytes) &&
         item.standbyBucket <= 20 &&
         topFrequentSet.has(pkg)) {
       baseResult.recommendedFilter = 'speed';
@@ -847,21 +1049,13 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
       continue;
     }
 
-    // Priority 6: Cold / zombie apps -> `skip` (or de-bloat if non-system & currently everything)
+    // Priority 6: Cold / zombie apps -> `skip` (state-independent target)
     baseResult.recommendedFilter = 'skip';
-    if (!item.isSystem && item.statusNorm === 'everything') {
-      baseResult.isOverCompiled = true;
-      baseResult.targetCompileMode = 'verify';
-      baseResult.defaultChecked = true;
-      baseResult.reason = '冷門套件曾設為 everything 過度編譯，建議降級為 verify 回收空間';
-    } else {
-      baseResult.isAlreadyOptimal = true;
-      baseResult.reason = '冷門低頻套件（無近期前景紀錄），跳過維持現狀';
-    }
+    baseResult.reason = '冷門低頻套件（無近期前景紀錄），跳過維持現狀';
     results.push(baseResult);
   }
 
-  // Resolve Priority 3 (`everything` candidates) deterministically without consulting `statusNorm`
+  // Stage 1b: Resolve Priority 3 (`everything` candidates) deterministically from hardware profile only
   everythingCandidates.sort((a, b) => {
     if (a._everythingCandidateType !== b._everythingCandidateType) {
       return a._everythingCandidateType === 'short_session' ? -1 : 1;
@@ -874,13 +1068,11 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     return a.packageName.localeCompare(b.packageName);
   });
 
-  if (memInfo.isMemorySafetyValveActive) {
-    const valveWhy = memInfo.isZramHighWatermark
-      ? `ZRAM 飽和度 ${memInfo.zramUsagePercent}% > 85%`
-      : `實體記憶體 ${memInfo.memTotalGbDisplay} <= 8 GB`;
+  if (hardwareProfile.safetyValveActive || quotaCap === 0) {
     for (const cand of everythingCandidates) {
-      cand.recommendedFilter = 'speed';
-      cand.reason = `觸發記憶體安全閥 (${valveWhy})，自動降級為 speed -> speed`;
+      const underSpeedLimit = !cand.hasKnownSize || cand.apkSizeBytes < hardwareProfile.largeAppMinBytes;
+      cand.recommendedFilter = underSpeedLimit ? 'speed' : 'speed-profile';
+      cand.reason = `硬體策略為 ${hardwareProfile.tierLabel}，改採 ${cand.recommendedFilter} 避免 .art 膨脹 -> ${cand.recommendedFilter}`;
     }
   } else {
     everythingCandidates.forEach((cand, idx) => {
@@ -890,78 +1082,61 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
           ? '短時高頻啟動應用（未達 Profile 門檻），建議全量編譯 -> everything'
           : '側載活躍應用（無雲端剖析檔），建議全量編譯 -> everything';
       } else {
-        const underSpeedLimit = !cand.hasKnownSize || cand.apkSizeBytes < SMART_AOT_CONSTANTS.LARGE_APP_MIN_BYTES;
+        const underSpeedLimit = !cand.hasKnownSize || cand.apkSizeBytes < hardwareProfile.largeAppMinBytes;
         cand.recommendedFilter = underSpeedLimit ? 'speed' : 'speed-profile';
-        cand.reason = `超出全機 everything 配額上限 (${quotaCap})，自動降級為 ${cand.recommendedFilter}`;
+        cand.reason = `超出目前硬體 everything 配額上限 (${quotaCap})，自動調整為 ${cand.recommendedFilter}`;
       }
     });
   }
 
-  // Finalize action flags (isOverCompiled, isAlreadyOptimal, defaultChecked, targetCompileMode)
+  // Stage 2: Strict Target-State Alignment (only compare current app.status against fixed recommendedFilter)
   for (const r of results) {
     const isLargeOrCoreProfile = Boolean(
       r.isLargePackage ||
       r.isCoreSystemProfileRole ||
-      (r.isCoreInteractiveRole && r.hasKnownSize && r.apkSizeBytes > SMART_AOT_CONSTANTS.CORE_ROLE_MAX_BYTES)
+      (r.isCoreInteractiveRole && r.hasKnownSize && r.apkSizeBytes > hardwareProfile.coreRoleMaxBytes)
     );
     r.isLargeOrCoreProfile = isLargeOrCoreProfile;
     r.runtimeOutcome = null;
 
-    if (r.recommendedFilter !== 'skip') {
-      if (r.recommendedFilter === 'everything') {
-        r.targetCompileMode = 'everything';
+    if (r.recommendedFilter === 'skip') {
+      if (!r.isSystem && !r.isWebApk && (r.statusNorm === 'everything' || r.statusNorm === 'speed')) {
+        r.isOverCompiled = true;
+        r.targetCompileMode = 'verify';
+        r.defaultChecked = true;
+        r.reason = `冷門非系統套件目前為 ${r.statusNorm}，建議降級為 verify 回收空間`;
+      } else {
         r.isOverCompiled = false;
-        r.isAlreadyOptimal = r.statusNorm === 'everything';
-        r.defaultChecked = !r.isAlreadyOptimal;
-        if (r.isAlreadyOptimal && !r.reason.includes('已達最佳狀態')) {
-          r.reason += '（已達最佳狀態）';
-        }
-      } else if (r.recommendedFilter === 'speed') {
-        r.targetCompileMode = 'speed';
-        if (r.statusNorm === 'speed') {
-          r.isOverCompiled = false;
-          r.isAlreadyOptimal = true;
-          r.defaultChecked = false;
-          if (!r.reason.includes('已達最佳狀態')) r.reason += '（已達最佳狀態）';
-        } else if (r.statusNorm === 'everything') {
-          if (memInfo.isMemorySafetyValveActive) {
-            r.isOverCompiled = true;
-            r.isAlreadyOptimal = false;
-            r.defaultChecked = true;
-          } else {
-            r.isOverCompiled = false;
-            r.isAlreadyOptimal = true;
-            r.defaultChecked = false;
-            if (!r.reason.includes('已達最佳狀態')) r.reason += '（已為 everything）';
-          }
-        } else {
-          r.isOverCompiled = false;
-          r.isAlreadyOptimal = false;
-          r.defaultChecked = true;
-        }
-      } else if (r.recommendedFilter === 'speed-profile') {
-        r.targetCompileMode = 'speed-profile';
-
-        if (isLargeOrCoreProfile && (r.statusNorm === 'everything' || r.statusNorm === 'speed')) {
-          r.isOverCompiled = true;
-          r.isAlreadyOptimal = false;
-          r.defaultChecked = true;
-          r.reason = `${r.reason}（目前為 ${r.statusNorm}，建議降級瘦身並保留熱點）`;
-        } else if (!isLargeOrCoreProfile && r.statusNorm === 'everything' && memInfo.isMemorySafetyValveActive) {
-          r.isOverCompiled = true;
-          r.isAlreadyOptimal = false;
-          r.defaultChecked = true;
-          r.reason = `${r.reason}（記憶體安全閥啟動且目前為 everything，建議降級以保護 ZRAM）`;
-        } else if (r.statusNorm === 'speed-profile' || (!isLargeOrCoreProfile && (r.statusNorm === 'speed' || (r.statusNorm === 'everything' && !memInfo.isMemorySafetyValveActive)))) {
-          r.isOverCompiled = false;
-          r.isAlreadyOptimal = true;
-          r.defaultChecked = false;
-          if (!r.reason.includes('已達最佳狀態')) r.reason += '（已達最佳狀態）';
-        } else {
-          r.isOverCompiled = false;
-          r.isAlreadyOptimal = false;
-          r.defaultChecked = true;
-        }
+        r.isAlreadyOptimal = true;
+        r.defaultChecked = false;
+      }
+    } else if (r.recommendedFilter === 'everything') {
+      r.targetCompileMode = 'everything';
+      r.isOverCompiled = false;
+      r.isAlreadyOptimal = r.statusNorm === 'everything';
+      r.defaultChecked = !r.isAlreadyOptimal;
+      if (r.isAlreadyOptimal && !r.reason.includes('已達最佳狀態')) {
+        r.reason += '（已達最佳狀態）';
+      }
+    } else if (r.recommendedFilter === 'speed') {
+      r.targetCompileMode = 'speed';
+      r.isOverCompiled = r.statusNorm === 'everything';
+      r.isAlreadyOptimal = r.statusNorm === 'speed';
+      r.defaultChecked = !r.isAlreadyOptimal;
+      if (r.isOverCompiled) {
+        r.reason = `${r.reason}（目前為 everything，建議降級為 speed 以配合硬體配置）`;
+      } else if (r.isAlreadyOptimal && !r.reason.includes('已達最佳狀態')) {
+        r.reason += '（已達最佳狀態）';
+      }
+    } else if (r.recommendedFilter === 'speed-profile') {
+      r.targetCompileMode = 'speed-profile';
+      r.isOverCompiled = r.statusNorm === 'everything' || r.statusNorm === 'speed';
+      r.isAlreadyOptimal = r.statusNorm === 'speed-profile';
+      r.defaultChecked = !r.isAlreadyOptimal;
+      if (r.isOverCompiled) {
+        r.reason = `${r.reason}（目前為 ${r.statusNorm}，建議降級瘦身並保留熱點）`;
+      } else if (r.isAlreadyOptimal && !r.reason.includes('已達最佳狀態')) {
+        r.reason += '（已達最佳狀態）';
       }
     }
 
@@ -1010,12 +1185,14 @@ export function classifySmartAotApps(apps = [], deviceContext = {}, options = {}
     overCompiledCount: results.filter((r) => r.isOverCompiled).length,
     actionableCount: results.filter((r) => r.defaultChecked).length,
     everythingQuotaCap: quotaCap,
-    safetyValveActive: memInfo.isMemorySafetyValveActive,
+    safetyValveActive: hardwareProfile.safetyValveActive,
+    hardwareProfile,
   };
 
   return {
     items: results,
     memInfo,
+    hardwareProfile,
     systemRoles,
     summary,
   };

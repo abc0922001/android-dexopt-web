@@ -221,11 +221,11 @@ const el = {
   countCannotAot: document.getElementById('countCannotAot'),
 
   sectionSmartAot: document.getElementById('sectionSmartAot'),
+  smartHardwareTierBadge: document.getElementById('smartHardwareTierBadge'),
   smartMemTotalLabel: document.getElementById('smartMemTotalLabel'),
-  smartZramPercent: document.getElementById('smartZramPercent'),
-  smartSafetyValveBadge: document.getElementById('smartSafetyValveBadge'),
-  smartZramBar: document.getElementById('smartZramBar'),
+  smartVmConfigLabel: document.getElementById('smartVmConfigLabel'),
   smartCountEverything: document.getElementById('smartCountEverything'),
+  smartQuotaEverything: document.getElementById('smartQuotaEverything'),
   smartCountSpeed: document.getElementById('smartCountSpeed'),
   smartCountSpeedProfile: document.getElementById('smartCountSpeedProfile'),
   smartCountOverCompiled: document.getElementById('smartCountOverCompiled'),
@@ -3000,32 +3000,32 @@ function renderSmartAotSection() {
   const result = state.smartAot.result;
   if (!result) return;
 
-  const { memInfo, summary } = result;
+  const { memInfo, hardwareProfile, summary } = result;
+  const hw = hardwareProfile || summary?.hardwareProfile;
+
+  if (el.smartHardwareTierBadge && hw) {
+    el.smartHardwareTierBadge.textContent = hw.tierLabel;
+    el.smartHardwareTierBadge.className = hw.isLowRamDevice
+      ? 'px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 whitespace-nowrap'
+      : 'px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 whitespace-nowrap';
+  }
   if (el.smartMemTotalLabel) {
-    el.smartMemTotalLabel.textContent = memInfo.available ? memInfo.memTotalGbDisplay : '未知';
+    el.smartMemTotalLabel.textContent = memInfo?.available && hw
+      ? `${hw.memTotalGbDisplay} RAM • ${hw.zramSummary}`
+      : '硬體規格未知';
   }
-  if (el.smartZramPercent) {
-    el.smartZramPercent.textContent = memInfo.available && memInfo.swapTotalBytes > 0
-      ? `${memInfo.zramUsagePercent}%`
-      : 'N/A';
-    el.smartZramPercent.className = memInfo.isZramHighWatermark
-      ? 'text-lg font-mono font-bold text-rose-600 dark:text-rose-400'
-      : 'text-lg font-mono font-bold text-cyan-600 dark:text-cyan-400';
-  }
-  if (el.smartZramBar) {
-    el.smartZramBar.value = memInfo.available ? Math.min(100, Math.round(memInfo.zramUsagePercent)) : 0;
-  }
-  if (el.smartSafetyValveBadge) {
-    el.smartSafetyValveBadge.classList.toggle('hidden', !summary.safetyValveActive);
+  if (el.smartVmConfigLabel) {
+    const vmText = hw?.vmSummary || '標準核心交換參數';
+    el.smartVmConfigLabel.textContent = vmText;
+    el.smartVmConfigLabel.title = memInfo?.available && hw
+      ? `${hw.memTotalGbDisplay} RAM • ${hw.zramSummary} • ${vmText}`
+      : vmText;
   }
   if (el.smartSafetyValveBanner) {
-    if (summary.safetyValveActive) {
+    if (hw?.isLowRamDevice) {
       el.smartSafetyValveBanner.classList.remove('hidden');
       if (el.smartSafetyValveText) {
-        const reasonParts = [];
-        if (memInfo.isLowRamDevice) reasonParts.push(`實體記憶體 ${memInfo.memTotalGbDisplay} <= 8 GB`);
-        if (memInfo.isZramHighWatermark) reasonParts.push(`ZRAM 飽和度 ${memInfo.zramUsagePercent}% > 85%`);
-        el.smartSafetyValveText.textContent = `記憶體安全閥已觸發（${reasonParts.join('、')}）：已自動將原 everything 候選應用降級為 speed，防止 .art 髒頁撐爆 ZRAM。`;
+        el.smartSafetyValveText.textContent = `硬體配置為 ${hw.memTotalGbDisplay}（${hw.tierLabel}）：已停用 everything 配額並改採 speed／speed-profile，避免 .art 膨脹壓迫系統記憶體。`;
       }
     } else {
       el.smartSafetyValveBanner.classList.add('hidden');
@@ -3033,6 +3033,7 @@ function renderSmartAotSection() {
   }
 
   if (el.smartCountEverything) el.smartCountEverything.textContent = `${summary.everythingCount}`;
+  if (el.smartQuotaEverything) el.smartQuotaEverything.textContent = `${summary.everythingQuotaCap}`;
   if (el.smartCountSpeed) el.smartCountSpeed.textContent = `${summary.speedCount}`;
   if (el.smartCountSpeedProfile) el.smartCountSpeedProfile.textContent = `${summary.speedProfileCount}`;
   if (el.smartCountOverCompiled) el.smartCountOverCompiled.textContent = `${summary.overCompiledCount}`;
@@ -3393,7 +3394,7 @@ el.btnSmartRefresh?.addEventListener('click', async () => {
     recomputeSmartAot({ preserveSelection: false });
     renderAppGrids();
     updatePillCounts();
-    showToast('智慧分析已更新', '已重新讀取記憶體 / ZRAM 水位與最新編譯狀態。', 'info');
+    showToast('智慧分析已更新', '已重新讀取裝置硬體規格、Swappiness 設定與最新編譯狀態。', 'info');
   } catch (err) {
     showToast('重新整理失敗', err.message, 'error');
   } finally {

@@ -6,9 +6,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   SMART_AOT_CONSTANTS,
+  RAM_TIER_PROFILES,
   formatApkSize,
   analyzeSplits,
+  parseZramConfig,
   parseMemInfo,
+  resolveHardwareProfile,
   parseSystemRoles,
   parseCombinedSmartProbe,
   parseExtendedUsageStats,
@@ -23,7 +26,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const MB = SMART_AOT_CONSTANTS.MB;
 
-test('parseMemInfo detects 8GB low-RAM threshold, 12GB normal RAM, and ZRAM >85% saturation', () => {
+test('parseMemInfo & parseZramConfig evaluate static hardware specs and ignore transient SwapFree', () => {
   const mem8Gb = parseMemInfo(`
 MemTotal:        7754320 kB
 MemAvailable:    2400000 kB
@@ -33,20 +36,36 @@ SwapFree:        1500000 kB
   assert.strictEqual(mem8Gb.available, true);
   assert.strictEqual(mem8Gb.memTotalGbDisplay, '8 GB');
   assert.strictEqual(mem8Gb.isLowRamDevice, true);
-  assert.strictEqual(mem8Gb.isZramHighWatermark, false);
   assert.strictEqual(mem8Gb.isMemorySafetyValveActive, true);
 
-  const mem12GbHighZram = parseMemInfo(`
-MemTotal:       11800000 kB
-MemAvailable:    3200000 kB
-SwapTotal:       6000000 kB
-SwapFree:         600000 kB
+  const zram16 = parseZramConfig(`
+swappiness=100
+page_cluster=0
+comp_algorithm=lzo-rle [lz4] zstd
+disksize=8589934592
 `);
-  assert.strictEqual(mem12GbHighZram.memTotalGbDisplay, '12 GB');
-  assert.strictEqual(mem12GbHighZram.isLowRamDevice, false);
-  assert.strictEqual(mem12GbHighZram.zramUsagePercent, 90);
-  assert.strictEqual(mem12GbHighZram.isZramHighWatermark, true);
-  assert.strictEqual(mem12GbHighZram.isMemorySafetyValveActive, true);
+  assert.strictEqual(zram16.swappiness, 100);
+  assert.strictEqual(zram16.pageCluster, 0);
+  assert.strictEqual(zram16.compAlgorithm, 'lz4');
+  assert.strictEqual(zram16.disksizeBytes, 8589934592);
+
+  // Even when SwapFree is nearly 0, a 16 GB device never flips safety valve
+  const mem16GbLowFree = parseMemInfo(`
+MemTotal:       15925732 kB
+MemAvailable:     900000 kB
+SwapTotal:       8388608 kB
+SwapFree:          10000 kB
+`, zram16);
+  assert.strictEqual(mem16GbLowFree.memTotalGbDisplay, '16 GB');
+  assert.strictEqual(mem16GbLowFree.isLowRamDevice, false);
+  assert.strictEqual(mem16GbLowFree.isMemorySafetyValveActive, false);
+  assert.strictEqual(mem16GbLowFree.swapTotalGbDisplay, '8 GB');
+
+  const hw16 = resolveHardwareProfile(mem16GbLowFree, zram16);
+  assert.strictEqual(hw16.tierKey, '16gb');
+  assert.strictEqual(hw16.everythingQuotaCap, 14);
+  assert.strictEqual(hw16.speedCap, 40);
+  assert.strictEqual(hw16.largeAppMinBytes, 70 * MB);
 
   const memEmpty = parseMemInfo('');
   assert.strictEqual(memEmpty.available, false);
@@ -745,12 +764,12 @@ test('Dormant bucket >= 40 without recent 7d usage, WebAPK shells, and Priority 
     },
   ];
 
-  const highZramCtx = {
+  const flagShip16GbCtx = {
     memInfo: parseMemInfo('MemTotal: 15925732 kB\nMemAvailable: 1985764 kB\nSwapTotal: 7962860 kB\nSwapFree: 505848 kB'),
   };
-  assert.strictEqual(highZramCtx.memInfo.isMemorySafetyValveActive, true);
+  assert.strictEqual(flagShip16GbCtx.memInfo.isMemorySafetyValveActive, false);
 
-  const res = classifySmartAotApps(apps, highZramCtx);
+  const res = classifySmartAotApps(apps, flagShip16GbCtx);
   const taipower = res.items.find((i) => i.packageName === 'com.taipower.mobilecounter');
   const taobao = res.items.find((i) => i.packageName === 'com.taobao.taobao');
   const fubon = res.items.find((i) => i.packageName === 'com.fubon.aibank');
@@ -903,4 +922,133 @@ test('Demo Mode single-pass Smart AOT execution reduces actionableCount to 0', a
     runtimeOutcomes,
   });
   assert.strictEqual(after.summary.actionableCount, 0, 'Demo Mode Smart AOT execution must converge to 0 actionable items in one pass');
+});
+
+test('Issue #10: Hardware tier profiles (8GB / 12GB / 16GB / 24GB) & Swappiness/zstd tuning', () => {
+  const zramHighSwap = parseZramConfig('swappiness=140\ncomp_algorithm=[lz4]');
+  const zramLowSwapZstd = parseZramConfig('swappiness=60\ncomp_algorithm=lz4 [zstd]');
+
+  const mem16 = parseMemInfo('MemTotal: 15925732 kB\nSwapTotal: 8388608 kB', zramHighSwap);
+  const hw16HighSwap = resolveHardwareProfile(mem16, zramHighSwap);
+  assert.strictEqual(hw16HighSwap.tierKey, '16gb');
+  assert.strictEqual(hw16HighSwap.everythingQuotaCap, 12); // 14 - 2 (swappiness > 100)
+
+  const mem16Zstd = parseMemInfo('MemTotal: 15925732 kB\nSwapTotal: 8388608 kB', zramLowSwapZstd);
+  const hw16LowSwapZstd = resolveHardwareProfile(mem16Zstd, zramLowSwapZstd);
+  assert.strictEqual(hw16LowSwapZstd.everythingQuotaCap, 18); // 14 + 2 (swappiness <= 60) + 2 (zstd)
+  assert.strictEqual(hw16LowSwapZstd.largeAppMinBytes, 75 * MB); // 70 + 5 MB (zstd)
+
+  const hw24 = resolveHardwareProfile(parseMemInfo('MemTotal: 24500000 kB\nSwapTotal: 8388608 kB'));
+  assert.strictEqual(hw24.tierKey, '24gb');
+  assert.strictEqual(hw24.everythingQuotaCap, RAM_TIER_PROFILES['24gb'].everythingQuotaCap);
+  assert.strictEqual(hw24.speedCap, 55);
+  assert.strictEqual(hw24.largeAppMinBytes, 90 * MB);
+});
+
+test('Issue #10: Smart AOT target recommendations are 100% independent of SwapFree and current app.status', () => {
+  const baseApps = [
+    {
+      packageName: 'com.short.pay',
+      displayName: 'Short Pay',
+      isSystem: false,
+      installerPackageName: 'com.android.vending',
+      apkSizeBytes: 35 * MB,
+      foregroundMs: 120_000,
+      recentForegroundMs: 120_000,
+      launchCount: 15,
+      standbyBucket: 10,
+      priorityScore: 2.0,
+    },
+    {
+      packageName: 'com.light.util',
+      displayName: 'Light Util',
+      isSystem: false,
+      installerPackageName: 'com.android.vending',
+      apkSizeBytes: 25 * MB,
+      foregroundMs: 600_000,
+      recentForegroundMs: 600_000,
+      launchCount: 4,
+      standbyBucket: 15,
+      priorityScore: 2.5,
+    },
+    {
+      packageName: 'com.medium.daily',
+      displayName: 'Medium Daily (62 MB)',
+      isSystem: false,
+      installerPackageName: 'com.android.vending',
+      apkSizeBytes: 62 * MB, // Under 16 GB 70 MB threshold -> speed-profile if active & not top-frequent
+      foregroundMs: 50_000,
+      recentForegroundMs: 50_000,
+      launchCount: 1,
+      standbyBucket: 30,
+      priorityScore: 0.3,
+    },
+    {
+      packageName: 'com.cold.non.sys',
+      displayName: 'Cold Non-System',
+      isSystem: false,
+      installerPackageName: 'com.android.vending',
+      apkSizeBytes: 30 * MB,
+      foregroundMs: 0,
+      recentForegroundMs: 0,
+      launchCount: 0,
+      standbyBucket: 45,
+    },
+  ];
+
+  const zram = parseZramConfig('swappiness=100\npage_cluster=0\ncomp_algorithm=[lz4]');
+  const ctxLowZramUsed = {
+    zramConfig: zram,
+    memInfo: parseMemInfo('MemTotal: 15925732 kB\nSwapTotal: 8388608 kB\nSwapFree: 8000000 kB', zram),
+  };
+  const ctxHighZramUsed = {
+    zramConfig: zram,
+    memInfo: parseMemInfo('MemTotal: 15925732 kB\nSwapTotal: 8388608 kB\nSwapFree: 100000 kB', zram),
+  };
+
+  const statusesA = { 'com.short.pay': 'verify', 'com.light.util': 'verify', 'com.medium.daily': 'verify', 'com.cold.non.sys': 'speed' };
+  const statusesB = { 'com.short.pay': 'speed-profile', 'com.light.util': 'everything', 'com.medium.daily': 'speed', 'com.cold.non.sys': 'everything' };
+  const statusesC = { 'com.short.pay': 'everything', 'com.light.util': 'speed', 'com.medium.daily': 'speed-profile', 'com.cold.non.sys': 'verify' };
+
+  const runWith = (ctx, statusMap) => classifySmartAotApps(
+    baseApps.map((a) => ({ ...a, status: statusMap[a.packageName] })),
+    ctx
+  );
+
+  const resA = runWith(ctxLowZramUsed, statusesA);
+  const resB = runWith(ctxHighZramUsed, statusesB);
+  const resC = runWith(ctxHighZramUsed, statusesC);
+
+  const pickTargets = (res) => res.items.map((i) => ({ pkg: i.packageName, filter: i.recommendedFilter }));
+  assert.deepStrictEqual(pickTargets(resB), pickTargets(resA));
+  assert.deepStrictEqual(pickTargets(resC), pickTargets(resA));
+
+  // Verify strict target alignment (Option A)
+  const shortInB = resB.items.find((i) => i.packageName === 'com.short.pay');
+  assert.strictEqual(shortInB.recommendedFilter, 'everything');
+  assert.strictEqual(shortInB.defaultChecked, true); // currently speed-profile != everything -> must upgrade!
+
+  const lightInB = resB.items.find((i) => i.packageName === 'com.light.util');
+  assert.strictEqual(lightInB.recommendedFilter, 'speed');
+  assert.strictEqual(lightInB.isOverCompiled, true); // currently everything != speed -> downgrade to speed
+  assert.strictEqual(lightInB.defaultChecked, true);
+
+  const coldInA = resA.items.find((i) => i.packageName === 'com.cold.non.sys');
+  assert.strictEqual(coldInA.recommendedFilter, 'skip');
+  assert.strictEqual(coldInA.targetCompileMode, 'verify'); // currently speed -> downgrade to verify
+  assert.strictEqual(coldInA.isOverCompiled, true);
+  assert.strictEqual(coldInA.defaultChecked, true);
+
+  const coldInC = resC.items.find((i) => i.packageName === 'com.cold.non.sys');
+  assert.strictEqual(coldInC.defaultChecked, false); // already verify
+});
+
+test('Issue #10: Static Hardware & Kernel ZRAM card replaces transient ZRAM progress bar in index.html', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
+  assert.ok(html.includes('id="smartHardwareTierBadge"'));
+  assert.ok(html.includes('id="smartMemTotalLabel"'));
+  assert.ok(html.includes('id="smartVmConfigLabel"'));
+  assert.ok(html.includes('id="smartQuotaEverything"'));
+  assert.ok(!html.includes('id="smartZramBar"'), 'Transient ZRAM saturation bar must be removed');
+  assert.ok(!html.includes('id="smartZramPercent"'), 'Transient ZRAM saturation percent must be removed');
 });

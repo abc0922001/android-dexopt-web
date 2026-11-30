@@ -46,7 +46,7 @@
             <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Android Dexopt Studio Web
             </h1>
-            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.10.4</span>
+            <span id="appVersion" class="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 shadow-xs" title="軟體版本">v1.11.0</span>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400">
             WebUSB ART AOT Compiler & Package Manager
@@ -406,17 +406,14 @@
         <section id="sectionSmartAot" class="space-y-4">
           <!-- Summary Cards Grid -->
           <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            <!-- Memory & ZRAM Watermark Card -->
-            <div class="col-span-2 md:col-span-3 lg:col-span-1 bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800/80 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between gap-2">
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">RAM / ZRAM 水位</span>
-                <span id="smartMemTotalLabel" class="text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200">未知</span>
+            <!-- Static Hardware & Kernel ZRAM Profile Card -->
+            <div class="col-span-2 md:col-span-3 lg:col-span-1 bg-white dark:bg-[#131d2e] border border-slate-200 dark:border-slate-800/80 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between gap-1.5">
+              <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">硬體與核心配置</span>
+                <span id="smartHardwareTierBadge" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 whitespace-nowrap">標準策略</span>
               </div>
-              <div class="flex items-baseline justify-between">
-                <span id="smartZramPercent" class="text-lg font-mono font-bold text-cyan-600 dark:text-cyan-400">0%</span>
-                <span id="smartSafetyValveBadge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">安全閥已啟動</span>
-              </div>
-              <progress id="smartZramBar" max="100" value="0" aria-label="ZRAM 飽和度" class="batch-progress block w-full h-1.5 rounded-full overflow-hidden"></progress>
+              <div id="smartMemTotalLabel" class="text-xs font-mono font-bold text-slate-900 dark:text-white leading-snug">未知</div>
+              <div id="smartVmConfigLabel" class="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate" title="核心交換參數">Swappiness --</div>
             </div>
 
             <!-- everything Count -->
@@ -424,7 +421,7 @@
               <span class="text-[11px] font-semibold text-purple-600 dark:text-purple-400 font-mono">everything (配額)</span>
               <div class="flex items-baseline gap-1 mt-1">
                 <span id="smartCountEverything" class="text-xl font-mono font-bold text-slate-900 dark:text-white">0</span>
-                <span class="text-xs font-mono text-slate-400">/ 8</span>
+                <span class="text-xs font-mono text-slate-400">/ <span id="smartQuotaEverything">8</span></span>
               </div>
               <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">短時高頻 / 側載</span>
             </div>
@@ -458,10 +455,10 @@
             </div>
           </div>
 
-          <!-- Safety Valve Warning Banner (shown when MemTotal <= 8GB or ZRAM > 85%) -->
+          <!-- Conservative Hardware Banner (shown when MemTotal <= 8GB) -->
           <div id="smartSafetyValveBanner" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
             <svg class="w-4 h-4 text-amber-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-            <span id="smartSafetyValveText">偵測到裝置記憶體水位偏高，已自動將 everything 降級為 speed 以保護 ZRAM。</span>
+            <span id="smartSafetyValveText">偵測到裝置為 8 GB 以下實體記憶體配置，已自動採保守編譯策略以保護系統記憶體。</span>
           </div>
 
           <!-- Workbench Toolbar -->
@@ -544,7 +541,7 @@
       <div class="flex items-center gap-2">
         <span class="font-semibold text-slate-600 dark:text-slate-400">Android Dexopt Studio Web</span>
         <span class="opacity-40">•</span>
-        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.10.4</span>
+        <span id="footerVersion" class="font-mono font-medium text-cyan-600 dark:text-cyan-400">v1.11.0</span>
       </div>
       <div>
         <span>純前端 WebUSB 直連 • 免安裝 ADB • 離線 PWA 支援</span>

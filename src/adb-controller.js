@@ -27,6 +27,8 @@ import {
   parseExtendedUsageStats,
   parseBatchApkStatSizes,
   parseMemInfo,
+  parseZramConfig,
+  resolveHardwareProfile,
 } from './smart-aot.js';
 
 const SAFE_BARE_ARG_REGEX = /^[a-zA-Z0-9_.\-\/=+:@]+$/;
@@ -440,7 +442,8 @@ export class AdbController {
       launcherPackages: new Set(),
       systemUiPackages: new Set(['com.android.systemui']),
     };
-    let memInfo = parseMemInfo('');
+    let zramConfig = parseZramConfig('');
+    let memInfo = parseMemInfo('', zramConfig);
     let launcherSet = new Set();
 
     try {
@@ -455,17 +458,24 @@ export class AdbController {
         'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null || cmd package query-intent-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null || true',
         'echo "===DEXOPT_MEMINFO==="',
         'cat /proc/meminfo 2>/dev/null || true',
+        'echo "===DEXOPT_ZRAM_CONFIG==="',
+        'echo "swappiness=$(cat /proc/sys/vm/swappiness 2>/dev/null || getprop ro.zram.swappiness 2>/dev/null || true)"',
+        'echo "page_cluster=$(cat /proc/sys/vm/page-cluster 2>/dev/null || true)"',
+        'echo "comp_algorithm=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || getprop persist.sys.zram.comp_algorithm 2>/dev/null || true)"',
+        'echo "disksize=$(cat /sys/block/zram0/disksize 2>/dev/null || true)"',
       ].join('; ');
 
       const probeRes = await this.exec(['sh', '-c', probeScript]);
       const parsedProbe = parseCombinedSmartProbe(probeRes?.stdout || '');
       systemRoles = parsedProbe.systemRoles;
+      zramConfig = parsedProbe.zramConfig || zramConfig;
       memInfo = parsedProbe.memInfo;
       if (parsedProbe.launcherText) {
         launcherSet = parseLauncherActivities(parsedProbe.launcherText);
       }
       if (memInfo.available) {
-        this.log('系統探測', `記憶體: ${memInfo.memTotalGbDisplay}, ZRAM 飽和度: ${memInfo.zramUsagePercent}%${memInfo.isMemorySafetyValveActive ? ' (觸發安全閥)' : ''}`);
+        const hw = resolveHardwareProfile(memInfo, zramConfig);
+        this.log('系統探測', `硬體配置: ${hw.memTotalGbDisplay} (${hw.tierLabel}), ${hw.zramSummary}, ${hw.vmSummary}`);
       }
     } catch (e) {
       this.log('警告', `系統角色與記憶體探測部分受限，已自動降級: ${e.message}`);
@@ -556,6 +566,7 @@ export class AdbController {
 
     this.lastSmartDeviceContext = {
       memInfo,
+      zramConfig,
       systemRoles,
       hasAnyLaunchCount,
     };
@@ -568,7 +579,7 @@ export class AdbController {
   }
 
   /**
-   * Refresh memory/ZRAM watermark and system roles for Smart AOT Workbench
+   * Refresh static hardware specs, ZRAM/VM config, and system roles for Smart AOT Workbench
    */
   async refreshSmartAotTelemetry() {
     if (this.isDemoMode) {
@@ -587,12 +598,18 @@ export class AdbController {
       'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null || cmd package resolve-activity --brief -c android.intent.category.HOME 2>/dev/null || true',
       'echo "===DEXOPT_MEMINFO==="',
       'cat /proc/meminfo 2>/dev/null || true',
+      'echo "===DEXOPT_ZRAM_CONFIG==="',
+      'echo "swappiness=$(cat /proc/sys/vm/swappiness 2>/dev/null || getprop ro.zram.swappiness 2>/dev/null || true)"',
+      'echo "page_cluster=$(cat /proc/sys/vm/page-cluster 2>/dev/null || true)"',
+      'echo "comp_algorithm=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || getprop persist.sys.zram.comp_algorithm 2>/dev/null || true)"',
+      'echo "disksize=$(cat /sys/block/zram0/disksize 2>/dev/null || true)"',
     ].join('; ');
     const probeRes = await this.exec(['sh', '-c', probeScript]);
     const parsedProbe = parseCombinedSmartProbe(probeRes?.stdout || '');
     this.lastSmartDeviceContext = {
       ...(this.lastSmartDeviceContext || {}),
       memInfo: parsedProbe.memInfo,
+      zramConfig: parsedProbe.zramConfig,
       systemRoles: parsedProbe.systemRoles,
     };
     return this.lastSmartDeviceContext;
@@ -1010,10 +1027,10 @@ export class AdbController {
       return { ...firstRes, finalMode: effectiveCurrent || 'verify', runtimeOutcome: 'awaiting_profile' };
     }
 
-    // Target was everything, speed, or verify
+    // Target was everything, speed, or verify (strict target alignment)
     const targetSatisfied =
       (targetMode === 'everything' && actualStatus === 'everything') ||
-      (targetMode === 'speed' && (actualStatus === 'speed' || (!safetyValveActive && actualStatus === 'everything'))) ||
+      (targetMode === 'speed' && actualStatus === 'speed') ||
       (targetMode === 'verify' && (actualStatus === 'verify' || actualStatus === 'vdex'));
 
     if (targetSatisfied) {
@@ -2144,13 +2161,19 @@ export class AdbController {
       },
     ];
 
+    const demoZramConfig = parseZramConfig([
+      'swappiness=100',
+      'page_cluster=0',
+      'comp_algorithm=lzo-rle [lz4] zstd',
+      'disksize=8589934592',
+    ].join('\n'));
+
     const smartDeviceContext = {
+      zramConfig: demoZramConfig,
       memInfo: parseMemInfo([
-        'MemTotal:       12288000 kB',
-        'MemAvailable:    5800000 kB',
-        'SwapTotal:       6144000 kB',
-        'SwapFree:        2580480 kB',
-      ].join('\n')),
+        'MemTotal:       15925732 kB',
+        'SwapTotal:       8388608 kB',
+      ].join('\n'), demoZramConfig),
       systemRoles: {
         defaultImePackage: 'com.google.android.inputmethod.latin',
         enabledImePackages: new Set(['com.google.android.inputmethod.latin']),

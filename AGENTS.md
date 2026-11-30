@@ -46,18 +46,26 @@ Android 應用程式打包為 APK 時內含 Dalvik Bytecode (`.dex`)。Android R
   - 套件清單與安裝來源：`pm list packages -f -i`（不支援 `-i` 時退回 `-f`）。
   - 使用統計與待機分組：`dumpsys usagestats`。
   - 批次 Dexopt 狀態：`dumpsys package dexopt`（備援 `pm art dump` / `dumpsys package`）；單一查詢：`dumpsys package <package>`。
-  - 系統角色與記憶體水位：單次 `sh -c` 複合指令讀取 `settings get secure default_input_method`、`ime list -s`、`cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`、`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER` 與 `cat /proc/meminfo`。
+  - 系統角色與靜態硬體／ZRAM 配置：單次 `sh -c` 複合指令讀取 `settings get secure default_input_method`、`ime list -s`、`cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`、`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER`、`cat /proc/meminfo` 與靜態核心交換設定（`/proc/sys/vm/swappiness`、`page-cluster`、`/sys/block/zram0/comp_algorithm`、`disksize`）。
   - APK 體積與 `.dm` 檢測：依已知路徑分批執行 `stat -L -c "%s %n"`（每批 30 筆）。
 
-### 智慧分級編譯（Smart Adaptive AOT）決策優先序：
-`src/smart-aot.js` 內的 `classifySmartAotApps` 依嚴格優先序決策（`everything` 與狀態判斷皆不依賴目前狀態洗牌，維持重整冪等性）：
-0. **系統純背景過濾**：非核心角色、無桌面圖示且 `foregroundMs === 0` 的系統底層守護服務歸入 `skip`；`com.google.android.gms` 與 `com.android.vending` 固定納入大型活躍系統保護（`speed-profile`）。
-1. **核心互動組件（優先於大型套件門檻）**：預設/啟用輸入法（IME）、預設桌面 Launcher 與 `com.android.systemui`，`<= 120 MB` 歸 `speed`，`> 120 MB` 歸 `speed-profile`。
-2. **大型活躍套件強制鎖定**：`>= 50 MB` 或動態功能 Split `> 5`（無體積時退回動態 Split `>= 2`、總 Split `>= 5` 或 `isKnownLargePackage`）且近期活躍者，一律歸 `speed-profile`。
-3. **`everything` 嚴格配額池（上限 8 席）**：`< 60 MB`、動態 Split `<= 5`，狀態為未編譯或目前已為 `everything`，且為短時高頻啟動（`foregroundMs > 0`、`launchCount >= 5` 且單次均時 `< 30s`）或側載活躍工具（排除 `org.chromium.webapk.*`）。若 `MemTotal <= 8 GB` 或 `ZRAM > 85%`，安全閥自動降級為 `speed`。
-4. **輕量高頻工具**：`< 50 MB`、`standbyBucket <= 20` 且位於活躍度前 30%（上限 25 名）歸 `speed`。
-5. **日常一般活躍應用**：其餘 `standbyBucket <= 30` 或 `foregroundMs > 0` 歸 `speed-profile`。
-6. **冷門 / 殭屍套件**：歸 `skip`（非系統且目前為 `everything` 者標記為待瘦身，目標 `verify`）。
+### 智慧分級編譯（Smart Adaptive AOT）去狀態化與硬體分級決策：
+`src/smart-aot.js` 內的 `classifySmartAotApps` 採「**兩階段解耦架構**」——目標模式（`recommendedFilter`）完全由**靜態硬體／ZRAM 規格**與 **App 固有屬性／使用統計**決定，**完全不依賴即時 ZRAM 使用率（`SwapFree`）或套件目前編譯狀態（`app.status`）**；第二階段再比對 `目前狀態 !== 最佳目標` 嚴格對齊：
+- **硬體分級與靜態 ZRAM 修正（`RAM_TIER_PROFILES` + `resolveHardwareProfile`）**：
+  - `4–6 GB`：`everything` 配額 `0`、`speed` 上限 `12`、大型門檻 `40 MB`、核心元件上限 `90 MB`
+  - `8 GB`：`everything` 配額 `0`、`speed` 上限 `15`、大型門檻 `45 MB`、核心元件上限 `100 MB`
+  - `12 GB`（預設基準）：`everything` 配額 `8`、`speed` 上限 `25`、大型門檻 `50 MB`、核心元件上限 `120 MB`
+  - `16 GB`：`everything` 配額 `14`、`speed` 上限 `40`、大型門檻 `70 MB`、核心元件上限 `150 MB`
+  - `24 GB+`：`everything` 配額 `20`、`speed` 上限 `55`、大型門檻 `90 MB`、核心元件上限 `180 MB`
+  - `>= 12 GB` 依靜態核心參數微調：`swappiness > 100` 配額 `-2`、`swappiness <= 60` 配額 `+2`、`zstd` 演算法配額 `+2` 且大型門檻 `+5 MB`。
+- **嚴格優先序**：
+  0. **系統純背景與 WebAPK 過濾**：無互動背景守護服務與 `org.chromium.webapk.*` 歸 `skip`；`com.google.android.gms` 與 `com.android.vending` 固定歸 `speed-profile`。
+  1. **核心互動元件**：預設/啟用 IME、預設桌面 Launcher 與 `com.android.systemui`，依 `coreRoleMaxBytes` 歸 `speed` 或 `speed-profile`。
+  2. **大型活躍套件**：依 `largeAppMinBytes` 或動態 Split 判定，近期活躍歸 `speed-profile`，冷門歸 `skip`。
+  3. **`everything` 配額池**：不限目前編譯狀態，依硬體配額與體積上限挑選短時高頻或側載活躍工具；`<= 8 GB` 機型自動轉為 `speed`。
+  4. **輕量高頻工具**：小於 `largeAppMinBytes`、`standbyBucket <= 20` 且位於活躍前 30%（上限 `speedCap`）歸 `speed`。
+  5. **日常活躍應用**：其餘活躍應用歸 `speed-profile`。
+  6. **冷門 / 殭屍套件**：歸 `skip`（第二階段比對中，非系統套件若目前為 `everything` 或 `speed` 統一降級為 `verify`）。
 
 ### Android 14+ ART Service 差異：
 Android 14 引進模組化 ART Service，`dumpsys` 輸出格式發生重大變化：
