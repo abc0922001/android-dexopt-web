@@ -3,7 +3,7 @@
 [![Deploy to GitHub Pages](https://github.com/abc0922001/android-dexopt-web/actions/workflows/deploy.yml/badge.svg)](https://github.com/abc0922001/android-dexopt-web/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-純前端 WebADB Android ART Dexopt 效能最佳化管理工具。透過瀏覽器 WebUSB API 與 Android 裝置進行 ADB 通訊，提供視覺化的 ART 編譯狀態檢視、**智慧分級編譯（Smart Adaptive AOT）** 與 RAM/ZRAM 安全閥保護、過度編譯降級瘦身、多尺度對數衰減常用度排序、用戶/系統分類、單一/批次 App 手動編譯（`speed` / `speed-profile` / `everything`）、應用程式強制停止（Force Stop），以及全局觸發系統級 `bg-dexopt-job`。
+純前端 WebADB Android ART Dexopt 效能最佳化管理工具。透過瀏覽器 WebUSB API 與 Android 裝置進行 ADB 通訊，提供視覺化的 ART 編譯狀態檢視、**智慧分級編譯（Smart Adaptive AOT，依靜態硬體與 ZRAM 配置分級）**、過度編譯降級瘦身、多尺度對數衰減常用度排序、用戶/系統分類、單一/批次 App 手動編譯（`speed` / `speed-profile` / `everything`）、應用程式強制停止（Force Stop），以及全局觸發系統級 `bg-dexopt-job`。
 
 ---
 
@@ -11,13 +11,26 @@
 
 * **純靜態單頁應用 (SPA)**：無需在電腦安裝 Python、Node.js 伺服器或 Android SDK 命令列工具，直接使用支援 WebUSB 的現代瀏覽器（Chrome、Edge、Brave、Opera）即可操作。
 * **智慧分級編譯與專屬工作台 (Smart Adaptive AOT)**：
-  * **低延遲特徵採集**：連線掃描時整合 `pm list packages -f -i`（安裝來源）、`dumpsys usagestats`（啟動頻率、待機分組與 `user=0` 多用戶隔離）、單次 `sh -c` 複合探測（預設/啟用輸入法、預設桌面啟動器、`SystemUI`、`/proc/meminfo` 記憶體與 ZRAM 水位）及分批 `stat`（APK 總體積與 `.dm` 雲端剖析檔），權限受限時自動優雅降級。
-  * **四級決策與記憶體安全閥**：
-    * `everything`（嚴格配額制，全機上限 8 席且具備重整冪等性）：鎖定短時高頻啟動（< 60 MB）或側載活躍工具；當 `MemTotal <= 8 GB` 或 `ZRAM > 85%` 時自動觸發安全閥降級為 `speed`。
-    * `speed`：優先確保核心互動組件（`<= 120 MB` 之輸入法、預設桌面、`SystemUI`）與高頻輕量工具零 JIT 卡頓。
-    * `speed-profile`：將大型活躍應用（`>= 50 MB` 或含大量動態 Split）與 `GMS` / `Google Play 商店` 鎖定於剖析導向模式，維持 4KB 頁面局部性並防止 I-Cache 與 ZRAM 污染。
-    * `skip` 與**過度編譯降級瘦身**：忽略冷門與純背景系統服務；大型過度編譯套件直接以 `-m speed-profile -f` 降級（保留本地 `.prof` 熱點），冷門非系統過度編譯套件則以 `-m verify -f` 回收空間。
-  * **工作台互動控制**：提供 RAM / ZRAM 水位摘要卡片、子分級篩選、已達最佳狀態預設免勾選重編、單列目標模式下拉覆寫、重新整理分析與隨時中斷執行。
+  * **低延遲特徵採集**：連線掃描時整合 `pm list packages -f -i`（安裝來源）、`dumpsys usagestats`（啟動頻率、待機分組與 `user=0` 多用戶隔離）、單次 `sh -c` 複合探測（預設/啟用輸入法、預設桌面啟動器、`SystemUI`、`/proc/meminfo` 記憶體總量與靜態 ZRAM／VM 配置：`swappiness`、`page-cluster`、壓縮演算法、`disksize`）及分批 `stat`（APK 總體積與 `.dm` 雲端剖析檔），權限受限時自動優雅降級。
+  * **去狀態化兩階段決策（v1.11.0）**：目標模式完全由**靜態硬體／ZRAM 規格**與 **App 固有屬性／使用統計**決定，不依賴即時 ZRAM 使用率或套件目前編譯狀態，確保重整冪等、結果可預測；第二階段再比對目前狀態，僅對未達目標者建議編譯或降級。
+  * **硬體分級配額**（`RAM_TIER_PROFILES`，`>= 12 GB` 再依靜態參數微調：`swappiness > 100` 配額 `-2`、`swappiness <= 60` 配額 `+2`、`zstd` 演算法配額 `+2` 且大型門檻 `+5 MB`）：
+
+    | RAM 級距 | `everything` 配額 | `speed` 上限 | 大型門檻 | 核心元件上限 |
+    | :--- | ---: | ---: | ---: | ---: |
+    | 4–6 GB | 0 | 12 | 40 MB | 90 MB |
+    | 8 GB | 0 | 15 | 45 MB | 100 MB |
+    | 12 GB（預設基準） | 8 | 25 | 50 MB | 120 MB |
+    | 16 GB | 14 | 40 | 70 MB | 150 MB |
+    | 24 GB+ | 20 | 55 | 90 MB | 180 MB |
+
+  * **嚴格優先序決策**：
+    * `skip`（前置過濾）：系統純背景守護服務與 WebAPK 直接略過；`GMS` 與 `Google Play 商店` 固定歸 `speed-profile`。
+    * `speed`（核心互動元件）：預設/啟用輸入法、預設桌面啟動器與 `SystemUI`，體積在核心元件上限內歸 `speed` 確保零 JIT 卡頓，超過則改 `speed-profile`。
+    * `speed-profile`（大型活躍應用）：體積達大型門檻或含大量動態 Split 的活躍應用鎖定剖析導向模式，維持 4KB 頁面局部性並防止 I-Cache 與 ZRAM 污染；大型但冷門者歸 `skip`。
+    * `everything`（嚴格配額池）：在硬體配額與體積上限內，依啟動次數與優先級評分挑選短時高頻啟動或側載活躍工具；`<= 8 GB` 機型配額為 0，候選自動轉為 `speed` / `speed-profile`。
+    * `speed`（輕量高頻工具）：小於大型門檻、待機分組 `<= 20` 且位於活躍前 30%（上限為該級距 `speed` 上限）者歸 `speed`；其餘日常活躍應用歸 `speed-profile`，冷門／殭屍套件歸 `skip`。
+    * **過度編譯降級瘦身**：大型過度編譯套件直接以 `-m speed-profile -f` 降級（保留本地 `.prof` 熱點），冷門非系統過度編譯套件（目前為 `everything` / `speed`）則以 `-m verify -f` 回收空間。
+  * **工作台互動控制**：提供 RAM 級距與 ZRAM 配置摘要卡片、子分級篩選、已達最佳狀態預設免勾選重編、單列目標模式下拉覆寫、重新整理分析與隨時中斷執行。
 * **高階智慧分層掃描 (Smart App Categorization)**：
   * **Smart AOT**：智慧分級工作台與推薦待最佳化數量徽章。
   * **常用應用 (Frequently Used)**：多尺度對數衰減評分整合 `dumpsys usagestats` 前景活躍度與桌面啟動器（Launcher）活動，收錄最常用的前 50 款核心應用，並標註近期前景使用時間（如 `⏱️ 1h 30m`）與優先級評分。
